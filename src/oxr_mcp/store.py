@@ -1,0 +1,68 @@
+"""On-disk cache of parsed documents, so a file is only sent to OXR once."""
+
+import hashlib
+import json
+import os
+import tempfile
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .client import ParseOptions
+
+
+def document_id(data: bytes, options: ParseOptions) -> str:
+    digest = hashlib.sha256(data)
+    digest.update(json.dumps(asdict(options), sort_keys=True).encode())
+    return digest.hexdigest()[:12]
+
+
+class DocumentStore:
+    def __init__(self, root: Path):
+        self.root = root
+
+    def _path(self, doc_id: str) -> Path:
+        # doc_id comes from the model; keep it from escaping the cache dir
+        if not (len(doc_id) == 12 and all(c in "0123456789abcdef" for c in doc_id)):
+            raise KeyError(doc_id)
+        return self.root / f"{doc_id}.json"
+
+    def get(self, doc_id: str) -> dict | None:
+        try:
+            path = self._path(doc_id)
+        except KeyError:
+            return None
+        if not path.exists():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def put(self, doc_id: str, source: str, options: ParseOptions, parsed: dict) -> dict:
+        outputs = parsed["result"]["outputs"]
+        record = {
+            "doc_id": doc_id,
+            "file_name": parsed["result"].get("file_name") or Path(source).name,
+            "source": source,
+            "options": asdict(options),
+            "parsed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "metadata": parsed.get("metadata", {}),
+            "markdown": outputs.get("markdown", ""),
+            "pages": (outputs.get("json") or {}).get("pages", []),
+        }
+        self.root.mkdir(parents=True, exist_ok=True)
+        # write then rename, so a crash never leaves half a JSON file behind
+        fd, tmp = tempfile.mkstemp(dir=self.root, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(record, fh, ensure_ascii=False)
+        os.replace(tmp, self._path(doc_id))
+        return record
+
+    def all(self) -> list[dict]:
+        if not self.root.exists():
+            return []
+        records = []
+        for path in sorted(self.root.glob("*.json")):
+            try:
+                records.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                continue  # skip anything unreadable rather than failing the listing
+        return sorted(records, key=lambda r: r.get("parsed_at", ""), reverse=True)

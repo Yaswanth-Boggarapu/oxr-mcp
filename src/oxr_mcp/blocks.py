@@ -4,29 +4,52 @@ from collections import Counter
 from html.parser import HTMLParser
 
 # OXR's JSON "type" values, keyed by the lowercase names an agent is likely to use.
+# Single source of truth for block-type names, singular and plural. The CLI
+# router imports this instead of keeping its own copy.
 TYPE_ALIASES = {
     "text": "Text",
+    "text block": "Text",
+    "text blocks": "Text",
     "paragraph": "Text",
+    "paragraphs": "Text",
     "title": "Title",
+    "titles": "Title",
     "heading": "Title",
+    "headings": "Title",
+    "outline": "Title",
     "caption": "Caption",
+    "captions": "Caption",
     "footnote": "Footnote",
+    "footnotes": "Footnote",
     "formula": "Formula",
+    "formulas": "Formula",
+    "formulae": "Formula",
     "equation": "Formula",
+    "equations": "Formula",
     "math": "Formula",
     "table": "Table",
+    "tables": "Table",
     "picture": "Picture",
+    "pictures": "Picture",
     "figure": "Picture",
+    "figures": "Picture",
     "image": "Picture",
+    "images": "Picture",
     "stamp": "Stamp",
+    "stamps": "Stamp",
     "code": "Code Block",
     "code block": "Code Block",
+    "code blocks": "Code Block",
     "chemical structure": "Chemical Structure",
+    "chemical structures": "Chemical Structure",
     "chemical equation": "Chemical Equation",
+    "chemical equations": "Chemical Equation",
     "page-header": "Page-header",
     "header": "Page-header",
+    "headers": "Page-header",
     "page-footer": "Page-footer",
     "footer": "Page-footer",
+    "footers": "Page-footer",
 }
 BLOCK_TYPES = sorted(set(TYPE_ALIASES.values()))
 

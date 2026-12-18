@@ -13,7 +13,6 @@ from pydantic import Field
 from .blocks import BLOCK_TYPES, iter_blocks, page_markdown, summarize, table_rows
 from .client import OXRClient, OXRError, ParseOptions
 from .config import Settings
-from .router import NeedleRouter
 from .store import DocumentStore, document_id
 
 SUPPORTED = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
@@ -25,7 +24,6 @@ Call parse_document first; it returns a doc_id and an outline. Results are cache
 so parsing the same file again is free. Then use get_blocks to pull only the parts
 you need (block types: {", ".join(BLOCK_TYPES)}), get_tables for tables as rows,
 and get_markdown for running text. Pages are numbered from 1.
-route_query maps a plain-English request to one of these tool calls locally.
 """
 
 # stdout carries the MCP protocol; keep per-request HTTP logs off stderr too
@@ -35,7 +33,6 @@ settings = Settings.from_env()
 store = DocumentStore(settings.cache_dir)
 oxr = OXRClient(settings)
 mcp = MCPServer("oxr", instructions=INSTRUCTIONS)
-_router = NeedleRouter()
 
 
 def _load(doc_id: str) -> dict:
@@ -178,25 +175,6 @@ def get_markdown(
         "next_offset": end if end < len(text) else None,
         "markdown": part,
     }
-
-
-@mcp.tool()
-def route_query(
-    query: Annotated[str, Field(description="Plain-English document request, e.g. 'list every formula on pages 3 to 5'")],
-    doc_id: Annotated[str | None, Field(description="Parsed document id, if already known")] = None,
-) -> dict:
-    """Route a plain-English request to an oxr tool call, locally.
-
-    Uses the on-device Needle model when installed (pip install 'oxr-mcp[needle]'),
-    otherwise a deterministic rule router. Returns the chosen tool and arguments
-    without executing them; call that tool next. Returns routed=false for
-    off-topic requests instead of guessing.
-    """
-    call = _router.route(query, doc_id=doc_id)
-    if call is None:
-        return {"routed": False, "tool": None, "arguments": {}}
-    return {"routed": True, "tool": call.name, "arguments": call.arguments,
-            "confidence": call.confidence, "source": call.source}
 
 
 def main() -> None:

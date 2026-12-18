@@ -1,4 +1,15 @@
-"""Accuracy and latency benchmark for oxr tool routing."""
+"""Accuracy and latency benchmark for oxr tool routing.
+
+Run it from the repo root, e.g.:
+
+    python benchmarks/benchmark.py --router rules
+    python benchmarks/benchmark.py --router needle --output benchmarks/results-needle.md
+    python benchmarks/benchmark.py --router hybrid --output benchmarks/results-hybrid.md
+
+--router needle is raw Needle with no rule fallback for the tool choice
+(argument normalisation still applies); it fails loudly if cactus-needle is
+not installed instead of silently measuring the rules.
+"""
 
 from __future__ import annotations
 
@@ -119,3 +130,33 @@ def format_markdown(report: dict[str, Any]) -> str:
                 f"got {row['actual_tool']} {row['actual_arguments']}"
             )
     return "\n".join(lines) + "\n"
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Benchmark oxr tool routing accuracy and latency.")
+    parser.add_argument("--router", choices=["rules", "needle", "hybrid"], default="rules")
+    parser.add_argument("--cases", default=str(Path(__file__).with_name("benchmark_cases.jsonl")),
+                        help="Labelled cases JSONL (default: benchmark_cases.jsonl beside this file)")
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--output", help="Also write the markdown report to this path")
+    parser.add_argument("--json-output", help="Also write the full JSON report to this path")
+    args = parser.parse_args(argv)
+
+    try:
+        report = run_benchmark(load_cases(args.cases), router_kind=args.router, repeats=args.repeats)
+    except RuntimeError as error:
+        print(str(error))
+        return 1
+    markdown = format_markdown(report)
+    print(markdown, end="")
+    if args.output:
+        Path(args.output).write_text(markdown, encoding="utf-8")
+    if args.json_output:
+        Path(args.json_output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

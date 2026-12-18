@@ -10,10 +10,10 @@ dependencies = ["mcp>=2.3,<3"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
-needle = ["cactus-needle"]
+needle = ["cactus-needle>=3.2,<4"]
 
 [project.scripts]
-oxr-mcp = "oxr_mcp.server:main"
+oxr-mcp = "oxr_mcp.cli:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -1,5 +1,10 @@
 """Local natural-language router for the five oxr-mcp tools.
 
+This backs the ``oxr-mcp ask`` CLI command, for use without an LLM. It is
+deliberately not an MCP tool: an MCP client is already a large model whose
+job is choosing tools, so asking a tiny model or a set of regexes to choose
+for it would add a round trip and a weaker decision-maker.
+
 Needle (cactus-needle) is optional. When it is installed and confident, it
 picks the tool and arguments on-device. Otherwise a deterministic rule router
 handles the common phrasings, so routing never depends on a cloud LLM and
@@ -10,30 +15,25 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Optional
 
-TOOL_NAMES = ("parse_document", "list_documents", "get_blocks", "get_tables", "get_markdown")
+from .blocks import TYPE_ALIASES
 
-BLOCK_TYPE_ALIASES = {
-    "table": "Table", "tables": "Table",
-    "formula": "Formula", "formulas": "Formula", "formulae": "Formula", "equation": "Formula", "equations": "Formula",
-    "title": "Title", "titles": "Title", "heading": "Title", "headings": "Title", "outline": "Title",
-    "caption": "Caption", "captions": "Caption",
-    "footnote": "Footnote", "footnotes": "Footnote",
-    "picture": "Picture", "pictures": "Picture", "image": "Picture", "images": "Picture", "figure": "Picture", "figures": "Picture",
-    "code": "Code Block", "code block": "Code Block", "code blocks": "Code Block",
-    "chemical structure": "Chemical Structure", "chemical structures": "Chemical Structure",
-    "paragraph": "Text", "paragraphs": "Text", "text block": "Text", "text blocks": "Text",
-}
+TOOL_NAMES = ("parse_document", "list_documents", "get_blocks", "get_tables", "get_markdown")
 
 
 @dataclass
 class ToolCall:
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
+    # Confidence of whichever router actually made this choice.
     confidence: Optional[float] = None
+    # Needle's own score, kept separate so a rule fallback does not inherit
+    # the rejected Needle score as if the rules were that unsure.
+    needle_confidence: Optional[float] = None
     source: str = "rules"  # "needle" | "rules" | "needle+rules-fallback"
     reasoning: Optional[str] = None
     latency_ms: Optional[float] = None
@@ -42,18 +42,26 @@ class ToolCall:
         return asdict(self)
 
 
+def _is_year(n: int) -> bool:
+    # "the figures on page 2024" is a year that wandered in, not a page.
+    return 1900 <= n <= 2099
+
+
 def _pages(text: str) -> list[int]:
     text = text.lower()
     m = re.search(r"pages?\s+(\d+)\s*(?:to|through|-|–)\s*(\d+)", text)
     if m:
         lo, hi = int(m.group(1)), int(m.group(2))
-        if lo <= hi and hi - lo <= 200:
+        if _is_year(lo) or _is_year(hi):
+            return []
+        lo, hi = min(lo, hi), max(lo, hi)  # "pages 5-3" means 3 to 5
+        if hi - lo <= 200:
             return list(range(lo, hi + 1))
+        return []
     m = re.search(r"pages?\s+([\d,\s]+(?:and\s+\d+)?)", text)
     if m:
         nums = [int(n) for n in re.findall(r"\d+", m.group(1))]
-        # Guard against grabbing a year or a limit that follows the word page loosely.
-        return [n for n in nums if 1 <= n <= 5000][:50]
+        return [n for n in nums if 1 <= n <= 5000 and not _is_year(n)][:50]
     return []
 
 
@@ -65,16 +73,29 @@ def _doc_id(text: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+def _clean_contains(value: str) -> Optional[str]:
+    value = value.strip(" .?'\"")
+    if len(value) < 2 or value.lower() in TYPE_ALIASES:
+        return None
+    return value
+
+
 def _contains(text: str) -> Optional[str]:
     quoted = re.search(r"['\"“]([^'\"”]{2,80})['\"”]", text)
     if quoted and re.search(r"mention|contain|about|search|find|with the (?:word|phrase|text)", text, re.I):
-        return quoted.group(1).strip()
-    m = re.search(r"(?:mention(?:s|ing)?|containing|contains)\s+([A-Za-z0-9][\w -]{1,60}?)(?:\s+on pages?|\s+in (?:the|this)|\?|$)", text, re.I)
-    if m:
-        value = m.group(1).strip(" .")
-        # Avoid capturing the block type itself, e.g. "mention tables".
-        if value.lower() not in BLOCK_TYPE_ALIASES:
-            return value
+        return _clean_contains(quoted.group(1))
+    patterns = [
+        r"(?:mention(?:s|ing)?|containing|contains)\s+([A-Za-z0-9][\w -]{1,60}?)(?:\s+on pages?|\s+in (?:the|this)|\?|$)",
+        # "What does this document say about data retention?"
+        r"(?:say|talk|written|write|discuss(?:es)?)\s+about\s+([A-Za-z0-9][\w -]{1,60}?)(?:\s+on pages?|\?|$)",
+        r"what does (?:the|this) (?:document|report|paper|file) (?:say )?about\s+([A-Za-z0-9][\w -]{1,60}?)(?:\?|$)",
+    ]
+    for pattern in patterns:
+        m = re.search(pattern, text, re.I)
+        if m:
+            value = _clean_contains(m.group(1))
+            if value:
+                return value
     return None
 
 
@@ -89,10 +110,16 @@ def _source(text: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
-def _block_types(text: str) -> list[str]:
+def _block_types(text: str, contains: Optional[str] = None) -> list[str]:
     low = text.lower()
+    if contains:
+        # The search text is not a type request: "paragraphs that mention
+        # table tennis" wants Text blocks, not tables.
+        low = low.replace(contains.lower(), " ", 1)
     hits: list[tuple[int, str]] = []
-    for alias, canonical in BLOCK_TYPE_ALIASES.items():
+    for alias, canonical in TYPE_ALIASES.items():
+        if alias == "text":
+            continue  # bare "text" is usually "full text" (markdown), not a type
         m = re.search(rf"\b{re.escape(alias)}\b", low)
         if m:
             hits.append((m.start(), canonical))
@@ -100,6 +127,11 @@ def _block_types(text: str) -> list[str]:
     for _, canonical in sorted(hits):
         if canonical not in found:
             found.append(canonical)
+    if "Table" in found and len(found) > 1 and not re.search(r"\btables\b", low):
+        # "formulas near Table 3": a singular, numbered table is a reference
+        # to one table, not a request for tables. Plural "tables and
+        # formulas" keeps both.
+        found.remove("Table")
     return found
 
 
@@ -133,8 +165,20 @@ class RuleRouter:
                 args["keep_header_footer"] = True
             return ToolCall("parse_document", args)
 
-        if re.search(r"\btables?\b", low) and not re.search(r"\btable of contents\b", low):
-            args = {}
+        # Types and search text are checked before the bare word "table":
+        # "formulas near Table 3" and "paragraphs mentioning table tennis"
+        # are block requests that happen to contain the word table.
+        contains = _contains(text)
+        types = _block_types(text, contains)
+        non_table_types = [t for t in types if t != "Table"]
+        if contains or non_table_types:
+            return ToolCall("get_blocks", self._block_args(doc, types, pages, contains, low))
+
+        if re.search(r"\btable of contents\b", low):
+            return ToolCall("get_blocks", self._block_args(doc, ["Title"], pages, None, low))
+
+        if types == ["Table"] or re.search(r"\btables?\b", low):
+            args: dict[str, Any] = {}
             if doc:
                 args["doc_id"] = doc
             if pages:
@@ -149,26 +193,30 @@ class RuleRouter:
                 args["pages"] = pages
             return ToolCall("get_markdown", args)
 
-        types = _block_types(text)
-        contains = _contains(text)
-        if types or contains or re.search(r"\b(blocks?|sections? mentioning|passages?)\b", low):
-            args = {}
-            if doc:
-                args["doc_id"] = doc
-            if types:
-                args["types"] = types
-            if pages:
-                args["pages"] = pages
-            if contains:
-                args["contains"] = contains
-            limit = re.search(r"\b(?:first|top|limit(?:ed)? to)\s+(\d{1,3})\b", low)
-            if limit:
-                args["limit"] = max(1, min(500, int(limit.group(1))))
-            return ToolCall("get_blocks", args)
+        if re.search(r"\b(blocks?|sections? mentioning|passages?)\b", low):
+            return ToolCall("get_blocks", self._block_args(doc, types, pages, contains, low))
 
         if source:  # A bare path/URL is almost certainly a parse request.
             return ToolCall("parse_document", {"source": source}, confidence=0.6)
+        # "Parse my thesis" lands here: no path or URL, so refuse rather
+        # than guess a source.
         return None
+
+    @staticmethod
+    def _block_args(doc, types, pages, contains, low) -> dict[str, Any]:
+        args: dict[str, Any] = {}
+        if doc:
+            args["doc_id"] = doc
+        if types:
+            args["types"] = types
+        if pages:
+            args["pages"] = pages
+        if contains:
+            args["contains"] = contains
+        limit = re.search(r"\b(?:first|top|limit(?:ed)? to)\s+(\d{1,3})\b", low)
+        if limit:
+            args["limit"] = max(1, min(500, int(limit.group(1))))
+        return args
 
 
 # Raw JSON schemas: accepted by needle.Needle / cactus.Cactus and kept simple
@@ -211,7 +259,9 @@ def normalize_needle_call(name: str, arguments: dict[str, Any], query: str, doc_
     args = dict(arguments or {})
     if name in {"get_blocks", "get_tables", "get_markdown"}:
         page = args.pop("page", None)
-        pages = _pages(query) or ([int(page)] if isinstance(page, (int, float)) and int(page) >= 1 else [])
+        pages = _pages(query) or (
+            [int(page)] if isinstance(page, (int, float)) and int(page) >= 1 and not _is_year(int(page)) else []
+        )
         if pages:
             args["pages"] = pages
         if args.get("doc_id") and str(args["doc_id"]) not in query:
@@ -221,15 +271,14 @@ def normalize_needle_call(name: str, arguments: dict[str, Any], query: str, doc_
         args = {k: v for k, v in args.items() if v not in (None, "", [])}
     if name == "get_blocks":
         block_type = args.pop("block_type", None)
-        types = _block_types(query)
+        contains = args.get("contains") or _contains(query)
+        types = _block_types(query, contains)
         if not types and isinstance(block_type, str) and block_type.strip():
-            types = [BLOCK_TYPE_ALIASES.get(block_type.strip().lower(), block_type.strip())]
+            types = [TYPE_ALIASES.get(block_type.strip().lower(), block_type.strip())]
         if types:
             args["types"] = types
-        if not args.get("contains"):
-            contains = _contains(query)
-            if contains:
-                args["contains"] = contains
+        if contains:
+            args["contains"] = contains
     if name == "parse_document" and not args.get("source"):
         source = _source(query)
         if source:
@@ -238,7 +287,14 @@ def normalize_needle_call(name: str, arguments: dict[str, Any], query: str, doc_
 
 
 def _load_needle_agent() -> Any:
-    """Import cactus-needle (import needle) or its successor cactus-compute."""
+    """Import cactus-needle (import needle) or its successor cactus-compute.
+
+    stateless=True: each query is independent, so there is no conversation
+    state to reset between calls (and none for concurrent calls to clobber).
+    The first construction downloads the engine and weights; in the CLI that
+    happens once at startup of an ``ask`` invocation, not inside an MCP tool
+    call with a client timeout.
+    """
     os.environ.setdefault("NEEDLE_TELEMETRY", "0")
     os.environ.setdefault("CACTUS_TELEMETRY", "0")
     os.environ.setdefault("DO_NOT_TRACK", "1")
@@ -246,11 +302,17 @@ def _load_needle_agent() -> Any:
         import needle  # type: ignore
 
         try:
-            return needle.Needle(tools=NEEDLE_TOOLS)
+            return needle.Needle(tools=NEEDLE_TOOLS, stateless=True)
+        except TypeError:
+            # Older cactus-needle without the stateless option.
+            try:
+                return needle.Needle(tools=NEEDLE_TOOLS)
+            except Exception:
+                return needle.Needle(tools=NEEDLE_TOOLS, generation=2)
         except Exception:
             # Some platforms have no Needle 3 engine wheel yet (observed
             # manylinux2014_x86_64 404 on 2026-12-18); Needle 2 still loads.
-            return needle.Needle(tools=NEEDLE_TOOLS, generation=2)
+            return needle.Needle(tools=NEEDLE_TOOLS, generation=2, stateless=True)
     except ImportError:
         import cactus  # type: ignore
 
@@ -258,48 +320,82 @@ def _load_needle_agent() -> Any:
 
 
 class NeedleRouter:
-    """On-device Needle routing with rule fallback.
+    """On-device Needle routing, optionally with rule fallback.
 
-    agent_factory is injectable for tests. Any import/runtime failure, empty
-    call list, or confidence below threshold falls back to RuleRouter.
+    agent_factory is injectable for tests. With fallback=True (hybrid), any
+    import/runtime failure, empty call list, or confidence below threshold
+    falls back to RuleRouter. With fallback=False (raw Needle, for the
+    benchmark), those cases return None instead, and a missing Needle raises
+    so a benchmark run cannot silently measure the rules.
     """
 
-    def __init__(self, min_confidence: float = 0.35, agent_factory: Optional[Callable[[], Any]] = None):
+    def __init__(
+        self,
+        min_confidence: float = 0.35,
+        agent_factory: Optional[Callable[[], Any]] = None,
+        fallback: bool = True,
+    ):
         self.min_confidence = min_confidence
         self.agent_factory = agent_factory or _load_needle_agent
+        self.fallback = fallback
         self._agent: Any = None
         self._agent_failed = False
+        self._agent_error: Optional[Exception] = None
+        # One shared agent: serialise calls so concurrent use cannot
+        # interleave state, stateless or not.
+        self._lock = threading.Lock()
         self.rules = RuleRouter()
 
     def _get_agent(self) -> Any:
         if self._agent is None and not self._agent_failed:
             try:
                 self._agent = self.agent_factory()
-            except Exception:
+            except Exception as error:  # noqa: BLE001 - reported, not hidden
                 self._agent_failed = True
+                self._agent_error = error
         return self._agent
 
     @property
     def needle_available(self) -> bool:
         return self._get_agent() is not None
 
+    def _fallback(
+        self, query: str, doc_id: Optional[str], needle_confidence: Optional[float], latency: Optional[float]
+    ) -> Optional[ToolCall]:
+        if not self.fallback:
+            return None
+        call = self.rules.route(query, doc_id)
+        if call:
+            call.source = "needle+rules-fallback"
+            # call.confidence stays the rules' own score; Needle's rejected
+            # score is reported separately.
+            call.needle_confidence = needle_confidence
+            if latency is not None:
+                call.latency_ms = latency
+        return call
+
     def route(self, query: str, doc_id: Optional[str] = None) -> Optional[ToolCall]:
+        with self._lock:
+            return self._route(query, doc_id)
+
+    def _route(self, query: str, doc_id: Optional[str]) -> Optional[ToolCall]:
         agent = self._get_agent()
         if agent is None:
+            if not self.fallback:
+                raise RuntimeError(
+                    "cactus-needle is not available, so raw Needle routing cannot run. "
+                    "Install it with: pip install 'oxr-mcp[needle]'"
+                ) from self._agent_error
             call = self.rules.route(query, doc_id)
             if call:
                 call.source = "rules"
             return call
         start = time.perf_counter()
         try:
-            if hasattr(agent, "reset"):
-                agent.reset()
             response = agent.complete(query)
         except Exception:
-            call = self.rules.route(query, doc_id)
-            if call:
-                call.source = "needle+rules-fallback"
-            return call
+            latency = (time.perf_counter() - start) * 1000
+            return self._fallback(query, doc_id, None, latency)
         latency = (time.perf_counter() - start) * 1000
         if isinstance(response, str):
             import json
@@ -310,24 +406,20 @@ class NeedleRouter:
                 response = {}
         calls = (response or {}).get("function_calls") or []
         confidence = (response or {}).get("confidence")
-        if not calls or (confidence is not None and confidence < self.min_confidence):
-            call = self.rules.route(query, doc_id)
-            if call:
-                call.source = "needle+rules-fallback"
-                call.confidence = confidence
-                call.latency_ms = latency
-            return call
+        # The confidence gate is a hybrid feature. Raw Needle (fallback=False)
+        # returns the model's choice even when it is unsure, so the benchmark
+        # measures the model, not the gate.
+        if not calls or (self.fallback and confidence is not None and confidence < self.min_confidence):
+            return self._fallback(query, doc_id, confidence, latency)
         first = calls[0]
         name = first.get("name")
         if name not in TOOL_NAMES:
-            call = self.rules.route(query, doc_id)
-            if call:
-                call.source = "needle+rules-fallback"
-            return call
+            return self._fallback(query, doc_id, confidence, latency)
         return ToolCall(
             name=name,
             arguments=normalize_needle_call(name, first.get("arguments") or {}, query, doc_id),
             confidence=confidence,
+            needle_confidence=confidence,
             source="needle",
             reasoning=(response or {}).get("reasoning"),
             latency_ms=latency,
@@ -335,8 +427,12 @@ class NeedleRouter:
 
 
 def make_router(kind: str = "hybrid") -> Any:
+    """rules: deterministic only. needle: raw Needle, no fallback (benchmark).
+    hybrid: Needle with confidence gate and rule fallback (CLI default)."""
     if kind == "rules":
         return RuleRouter()
-    if kind in {"needle", "hybrid"}:
-        return NeedleRouter()
+    if kind == "needle":
+        return NeedleRouter(fallback=False)
+    if kind == "hybrid":
+        return NeedleRouter(fallback=True)
     raise ValueError(f"Unknown router kind: {kind!r} (use rules, needle or hybrid)")

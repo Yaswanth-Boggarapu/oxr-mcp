@@ -71,7 +71,109 @@ def test_needle_router_falls_back_on_empty_low_confidence_and_errors():
 
 def test_benchmark_rules_accuracy():
     report = run_benchmark(load_cases(CASES), router_kind="rules")
-    assert report["cases"] == 30
+    assert report["cases"] >= 40
     assert report["tool_accuracy"] >= 0.95
     assert report["argument_accuracy"] >= 0.95
     assert report["latency_ms"]["p95"] < 50
+
+
+def test_rule_router_review_cases():
+    """Cases from PR review: the word "table" must not hijack block requests."""
+    r = RuleRouter()
+    call = r.route("Find the formulas near Table 3")
+    assert call.name == "get_blocks" and call.arguments["types"] == ["Formula"]
+    assert "pages" not in call.arguments
+
+    call = r.route("Which paragraphs mention table tennis?")
+    assert call.name == "get_blocks"
+    assert call.arguments["types"] == ["Text"]
+    assert call.arguments["contains"] == "table tennis"
+
+    call = r.route("Show the equations on pages 5-3")
+    assert call.arguments["pages"] == [3, 4, 5]
+
+    call = r.route("Show me the figures on page 2024")
+    assert call.name == "get_blocks" and call.arguments["types"] == ["Picture"]
+    assert "pages" not in call.arguments  # a year is not a page
+
+    call = r.route("What does this document say about data retention?")
+    assert call.name == "get_blocks" and call.arguments["contains"] == "data retention"
+
+    assert r.route("Parse my thesis") is None  # no path, refuse to guess
+
+    call = r.route("Tables and formulas on page 2")
+    assert call.name == "get_blocks" and call.arguments["types"] == ["Table", "Formula"]
+
+
+def test_fallback_confidence_is_the_rules_score():
+    low = NeedleRouter(agent_factory=lambda: FakeAgent({
+        "function_calls": [{"name": "get_markdown", "arguments": {}}], "confidence": 0.1}))
+    call = low.route("Show tables on page 2")
+    assert call.source == "needle+rules-fallback"
+    assert call.confidence == 0.8  # the rules made this choice
+    assert call.needle_confidence == 0.1  # Needle's rejected score, kept separate
+
+
+def test_raw_needle_has_no_fallback():
+    import pytest
+
+    low = NeedleRouter(
+        agent_factory=lambda: FakeAgent({
+            "function_calls": [{"name": "get_markdown", "arguments": {}}], "confidence": 0.1}),
+        fallback=False,
+    )
+    # Raw mode ignores the confidence gate: the model's choice is returned
+    # even when unsure, so the benchmark measures the model.
+    call = low.route("Show tables on page 2")
+    assert call.name == "get_markdown" and call.source == "needle" and call.confidence == 0.1
+
+    empty = NeedleRouter(
+        agent_factory=lambda: FakeAgent({"function_calls": [], "confidence": 0.9}),
+        fallback=False,
+    )
+    assert empty.route("Show tables on page 2") is None
+
+    def boom():
+        raise ImportError("no needle")
+
+    missing = NeedleRouter(agent_factory=boom, fallback=False)
+    with pytest.raises(RuntimeError, match="cactus-needle is not available"):
+        missing.route("Show tables on page 2")
+
+
+def test_cli_ask_dry_run(capsys):
+    import json
+
+    from oxr_mcp.cli import main
+
+    assert main(["ask", "--router", "rules", "--dry-run", "tables on page 4"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["tool"] == "get_tables" and out["arguments"]["pages"] == [4]
+
+    assert main(["ask", "--router", "rules", "what is the weather?"]) == 2
+
+
+def test_cli_ask_executes_against_cache(tmp_path, monkeypatch, capsys):
+    import json
+
+    from oxr_mcp import cli, server
+    from oxr_mcp.store import DocumentStore
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    record = {
+        "doc_id": "abc123abc123", "file_name": "paper.pdf", "source": "paper.pdf",
+        "options": {}, "parsed_at": "2026-12-18T00:00:00+00:00", "metadata": {},
+        "markdown": "# Hi",
+        "pages": [{"page_num": 3, "page_size": {"w": 100, "h": 100}, "blocks": [
+            {"idx": 0, "type": "Table", "content": "| a | b |\n|---|---|\n| 1 | 2 |",
+             "bbox": [0, 0, 10, 10]},
+        ]}],
+    }
+    (cache / "abc123abc123.json").write_text(json.dumps(record))
+    monkeypatch.setattr(server, "store", DocumentStore(cache))
+
+    # No --doc-id: the only cached document is used.
+    assert cli.main(["ask", "--router", "rules", "tables on page 4"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["count"] == 1 and out["tables"][0]["rows"] == [["a", "b"], ["1", "2"]]

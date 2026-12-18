@@ -28,3 +28,13 @@
 {"query": "Parse /home/yaswanth/docs/invoice.png", "tool": "parse_document", "arguments": {"source": "/home/yaswanth/docs/invoice.png"}}
 {"query": "Tables from doc_id abc12345 page 2", "tool": "get_tables", "arguments": {"doc_id": "abc12345", "pages": [2]}}
 {"query": "Titles and headings on pages 1-2", "tool": "get_blocks", "arguments": {"types": ["Title"], "pages": [1, 2]}}
+{"query": "Find the formulas near Table 3", "tool": "get_blocks", "arguments": {"types": ["Formula"]}}
+{"query": "Which paragraphs mention table tennis?", "tool": "get_blocks", "arguments": {"types": ["Text"], "contains": "table tennis"}}
+{"query": "Show the equations on pages 5-3", "tool": "get_blocks", "arguments": {"types": ["Formula"], "pages": [3, 4, 5]}}
+{"query": "Show me the figures on page 2024", "tool": "get_blocks", "arguments": {"types": ["Picture"]}}
+{"query": "What does this document say about data retention?", "tool": "get_blocks", "arguments": {"contains": "data retention"}}
+{"query": "Parse my thesis", "tool": null, "arguments": {}}
+{"query": "Any footnotes mentioning Smith?", "tool": "get_blocks", "arguments": {"types": ["Footnote"], "contains": "Smith"}}
+{"query": "Headings that mention revenue", "tool": "get_blocks", "arguments": {"types": ["Title"], "contains": "revenue"}}
+{"query": "Tables and formulas on page 2", "tool": "get_blocks", "arguments": {"types": ["Table", "Formula"], "pages": [2]}}
+{"query": "Show the table of contents", "tool": "get_blocks", "arguments": {"types": ["Title"]}}

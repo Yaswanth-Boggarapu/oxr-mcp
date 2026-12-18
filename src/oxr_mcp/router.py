@@ -89,13 +89,16 @@ def _contains(text: str) -> Optional[str]:
     quoted = re.search(r"['\"“]([^'\"”]{2,80})['\"”]", text)
     if quoted and re.search(r"mention|contain|about|search|find|with the (?:word|phrase|text)", text, re.I):
         return _clean_contains(quoted.group(1))
+    # An output-format suffix is not part of the search text:
+    # "the section about methods as markdown" searches for "methods".
+    stop = r"(?:\s+on pages?|\s+in (?:the|this)|\s+as\s+(?:markdown|text)|\?|$)"
     patterns = [
-        r"(?:mention(?:s|ing)?|containing|contains)\s+([A-Za-z0-9][\w -]{1,60}?)(?:\s+on pages?|\s+in (?:the|this)|\?|$)",
+        rf"(?:mention(?:s|ing)?|containing|contains)\s+([A-Za-z0-9][\w -]{{1,60}}?){stop}",
         # "What does this document say about data retention?"
-        r"(?:say|talk|written|write|discuss(?:es)?)\s+about\s+([A-Za-z0-9][\w -]{1,60}?)(?:\s+on pages?|\?|$)",
-        r"what does (?:the|this) (?:document|report|paper|file) (?:say )?about\s+([A-Za-z0-9][\w -]{1,60}?)(?:\?|$)",
+        rf"(?:say|talk|written|write|discuss(?:es)?)\s+about\s+([A-Za-z0-9][\w -]{{1,60}}?){stop}",
+        rf"what does (?:the|this) (?:document|report|paper|file) (?:say )?about\s+([A-Za-z0-9][\w -]{{1,60}}?){stop}",
         # "Find text about loss functions", "anything about revenue?"
-        r"(?:text|anything|something|passages?|paragraphs?|sections?|content|material)\s+about\s+([A-Za-z0-9][\w -]{1,60}?)(?:\s+on pages?|\s+in (?:the|this)|\?|$)",
+        rf"(?:text|anything|something|passages?|paragraphs?|sections?|content|material)\s+about\s+([A-Za-z0-9][\w -]{{1,60}}?){stop}",
     ]
     for pattern in patterns:
         m = re.search(pattern, text, re.I)

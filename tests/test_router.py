@@ -183,6 +183,9 @@ def test_rule_router_text_about():
     assert call.name == "get_blocks" and call.arguments["contains"] == "loss functions"
     call = r.route("Anything about revenue?")
     assert call.name == "get_blocks" and call.arguments["contains"] == "revenue"
+    # The output format is not part of the search text.
+    call = r.route("Show the section about methods as markdown")
+    assert call.name == "get_blocks" and call.arguments["contains"] == "methods"
 
 
 def test_cli_ask_executes_against_cache(tmp_path, monkeypatch, capsys):

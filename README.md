@@ -19,6 +19,7 @@ Most agents read a PDF by extracting its text, which loses the structure: two-co
 | `get_tables` | Every table with its page, nearest caption, raw HTML or Markdown, and the cells as a grid of rows (merged cells are expanded). |
 | `get_markdown` | Markdown for the whole document or selected pages, returned in parts for long documents. |
 | `list_documents` | Documents already parsed and cached. |
+| `route_query` | Maps a plain-English request to an oxr tool call locally (optional Needle model, rule fallback). Returns the call without executing it. |
 
 ## How it works
 
@@ -86,6 +87,20 @@ The free API is run by SoMark with no uptime guarantee and a shared queue, so it
 - "Parse ~/papers/attention.pdf and list every formula on pages 3 to 5."
 - "Pull all the tables from this annual report and tell me which year had the highest operating margin."
 - "Find the paragraphs that mention 'data retention' and give me their page numbers."
+
+## Local routing with Needle (optional)
+
+`pip install -e '.[needle]'` adds [cactus-needle](https://github.com/cactus-compute/needle),
+a tiny on-device tool-calling model. `route_query` then routes plain-English
+requests locally, with a confidence gate and deterministic rule fallback when
+Needle is missing or unsure; telemetry is disabled. Without the extra, the
+rule router alone handles routing.
+
+Measured 2026-12-18 on 30 labelled cases (`benchmarks/`): rules 100% tool
+accuracy at 0.21 ms mean; raw Needle 2 70-73% at about 1.1-1.5 s per query on
+a Linux VM (Needle 3 engine wheel 404ed there); hybrid 100% at roughly 0.9 s
+median. Honest read: rules win on templated phrasings, Needle adds paraphrase
+coverage and a confidence signal. See `benchmarks/RESULTS.md`.
 
 ## Development
 

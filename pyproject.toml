@@ -10,6 +10,7 @@ dependencies = ["mcp>=2.3,<3"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+needle = ["cactus-needle"]
 
 [project.scripts]
 oxr-mcp = "oxr_mcp.server:main"

@@ -1,0 +1,40 @@
+{"query": "Parse ~/papers/attention.pdf", "tool": "parse_document", "arguments": {"source": "~/papers/attention.pdf"}}
+{"query": "Open https://example.com/report.pdf and parse it", "tool": "parse_document", "arguments": {"source": "https://example.com/report.pdf"}}
+{"query": "Load annual-report.pdf", "tool": "parse_document", "arguments": {"source": "annual-report.pdf"}}
+{"query": "Re-parse ~/papers/attention.pdf, refresh it", "tool": "parse_document", "arguments": {"source": "~/papers/attention.pdf", "refresh": true}}
+{"query": "List the documents you have already parsed", "tool": "list_documents", "arguments": {}}
+{"query": "Show cached documents", "tool": "list_documents", "arguments": {}}
+{"query": "What documents have you parsed already?", "tool": "list_documents", "arguments": {}}
+{"query": "Pull all the tables from this report", "tool": "get_tables", "arguments": {}}
+{"query": "Show me the tables on page 4", "tool": "get_tables", "arguments": {"pages": [4]}}
+{"query": "Get tables on pages 3 to 5", "tool": "get_tables", "arguments": {"pages": [3, 4, 5]}}
+{"query": "Which tables are on pages 2 and 6?", "tool": "get_tables", "arguments": {"pages": [2, 6]}}
+{"query": "Give me the whole document as markdown", "tool": "get_markdown", "arguments": {}}
+{"query": "Markdown for page 2 please", "tool": "get_markdown", "arguments": {"pages": [2]}}
+{"query": "Show pages 1 to 3 as markdown", "tool": "get_markdown", "arguments": {"pages": [1, 2, 3]}}
+{"query": "List every formula on pages 3 to 5", "tool": "get_blocks", "arguments": {"types": ["Formula"], "pages": [3, 4, 5]}}
+{"query": "Show the headings in this document", "tool": "get_blocks", "arguments": {"types": ["Title"]}}
+{"query": "Find paragraphs that mention 'data retention'", "tool": "get_blocks", "arguments": {"types": ["Text"], "contains": "data retention"}}
+{"query": "Blocks mentioning revenue on page 7", "tool": "get_blocks", "arguments": {"contains": "revenue", "pages": [7]}}
+{"query": "Show me the figures and captions", "tool": "get_blocks", "arguments": {"types": ["Picture", "Caption"]}}
+{"query": "Get the footnotes on page 10", "tool": "get_blocks", "arguments": {"types": ["Footnote"], "pages": [10]}}
+{"query": "First 5 code blocks", "tool": "get_blocks", "arguments": {"types": ["Code Block"], "limit": 5}}
+{"query": "Equations on page 1", "tool": "get_blocks", "arguments": {"types": ["Formula"], "pages": [1]}}
+{"query": "Search blocks containing 'operating margin'", "tool": "get_blocks", "arguments": {"contains": "operating margin"}}
+{"query": "What is the weather in Dublin today?", "tool": null, "arguments": {}}
+{"query": "Book me a flight to London", "tool": null, "arguments": {}}
+{"query": "Write a poem about the sea", "tool": null, "arguments": {}}
+{"query": "Summarise the document for me", "tool": null, "arguments": {}}
+{"query": "Parse /home/yaswanth/docs/invoice.png", "tool": "parse_document", "arguments": {"source": "/home/yaswanth/docs/invoice.png"}}
+{"query": "Tables from doc_id abc12345 page 2", "tool": "get_tables", "arguments": {"doc_id": "abc12345", "pages": [2]}}
+{"query": "Titles and headings on pages 1-2", "tool": "get_blocks", "arguments": {"types": ["Title"], "pages": [1, 2]}}
+{"query": "Find the formulas near Table 3", "tool": "get_blocks", "arguments": {"types": ["Formula"]}}
+{"query": "Which paragraphs mention table tennis?", "tool": "get_blocks", "arguments": {"types": ["Text"], "contains": "table tennis"}}
+{"query": "Show the equations on pages 5-3", "tool": "get_blocks", "arguments": {"types": ["Formula"], "pages": [3, 4, 5]}}
+{"query": "Show me the figures on page 2024", "tool": "get_blocks", "arguments": {"types": ["Picture"]}}
+{"query": "What does this document say about data retention?", "tool": "get_blocks", "arguments": {"contains": "data retention"}}
+{"query": "Parse my thesis", "tool": null, "arguments": {}}
+{"query": "Any footnotes mentioning Smith?", "tool": "get_blocks", "arguments": {"types": ["Footnote"], "contains": "Smith"}}
+{"query": "Headings that mention revenue", "tool": "get_blocks", "arguments": {"types": ["Title"], "contains": "revenue"}}
+{"query": "Tables and formulas on page 2", "tool": "get_blocks", "arguments": {"types": ["Table", "Formula"], "pages": [2]}}
+{"query": "Show the table of contents", "tool": "get_blocks", "arguments": {"types": ["Title"]}}

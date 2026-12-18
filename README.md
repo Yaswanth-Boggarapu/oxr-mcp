@@ -87,6 +87,43 @@ The free API is run by SoMark with no uptime guarantee and a shared queue, so it
 - "Pull all the tables from this annual report and tell me which year had the highest operating margin."
 - "Find the paragraphs that mention 'data retention' and give me their page numbers."
 
+## Ask from the command line (no LLM)
+
+`oxr-mcp ask` routes a plain-English request locally and runs it against the
+parsed-document cache. This is a CLI command, not an MCP tool: an MCP client
+is already a large model whose job is choosing tools, so routing only earns
+its keep when there is no LLM in the loop.
+
+```bash
+oxr-mcp ask "parse ~/papers/attention.pdf"
+oxr-mcp ask "tables on page 4"            # uses the only cached document
+oxr-mcp ask --doc-id abc123abc123 "formulas on pages 3 to 5"
+oxr-mcp ask --dry-run "headings that mention revenue"   # print the routed call only
+```
+
+Routing is deterministic rules by default: they handle the common phrasings,
+refuse off-topic requests instead of guessing, and in the benchmark below
+they beat the small model on accuracy and speed, so they are the default
+rather than the fallback. `pip install -e '.[needle]'` adds
+[cactus-needle](https://github.com/cactus-compute/needle), a tiny on-device
+tool-calling model, as an opt-in: `--router hybrid` lets Needle choose when
+it is confident and falls back to the rules when it is missing or unsure, and
+`--router needle` uses raw Needle with no fallback. Telemetry is disabled.
+The first Needle run downloads the engine and weights, so it is slower than
+later runs; the default rules router never downloads anything.
+
+The routing benchmark is reproducible from the repo:
+
+```bash
+python benchmarks/benchmark.py --router rules
+python benchmarks/benchmark.py --router needle --output benchmarks/results-needle.md
+python benchmarks/benchmark.py --router hybrid --output benchmarks/results-hybrid.md
+```
+
+See `benchmarks/RESULTS.md` for the last measured run and an honest read of
+it: on these cases the rules beat the small model, which is exactly why the
+rules are the default and Needle is opt-in.
+
 ## Development
 
 ```bash

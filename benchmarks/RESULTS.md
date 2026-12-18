@@ -51,7 +51,9 @@ on speed and accuracy. Needle's value here is paraphrase coverage for
 phrasings the rules do not anticipate, plus a confidence signal, not raw
 accuracy on this machine. That is why routing is a CLI command for use
 without an LLM, not an MCP tool: an MCP client is already a large model
-whose job is choosing tools.
+whose job is choosing tools. It is also why `oxr-mcp ask` defaults to
+`--router rules`: installing the `needle` extra should not make answers
+slower and less accurate by default, so hybrid is an explicit opt-in.
 
 Before claiming Needle improves routing, add paraphrased cases written by
 someone other than the rule author, and re-run on the target machine

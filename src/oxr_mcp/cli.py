@@ -59,16 +59,19 @@ def ask(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="oxr-mcp ask",
         description="Route a plain-English document request locally and run it. "
-        "With the needle extra installed the first run downloads the Needle "
-        "engine and weights; use --router rules to skip that.",
+        "Routing uses deterministic rules by default; --router needle or "
+        "--router hybrid uses the optional on-device Needle model instead, "
+        "whose first run downloads the engine and weights.",
     )
     parser.add_argument("query", nargs="+", help='e.g. "tables on page 4"')
     parser.add_argument("--doc-id", help="Parsed document id (default: the only cached document)")
     parser.add_argument(
         "--router",
         choices=["rules", "needle", "hybrid"],
-        default="hybrid",
-        help="hybrid: Needle when installed and confident, rules otherwise (default)",
+        default="rules",
+        help="rules: deterministic routing (default, fastest and most accurate "
+        "in benchmarks); hybrid: Needle when installed and confident, rules "
+        "otherwise; needle: raw Needle, no fallback",
     )
     parser.add_argument("--dry-run", action="store_true", help="Print the routed call without running it")
     args = parser.parse_args(list(argv))
@@ -115,6 +118,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("Usage:\n  oxr-mcp                  run the MCP server over stdio\n"
               '  oxr-mcp ask "tables on page 4"   route and run a request locally (oxr-mcp ask --help)')
         return 0
+    if argv:
+        # A typo like "oxr-mcp aks" or an unsupported flag like --version
+        # must not silently start the MCP server.
+        print(f"Unknown argument: {argv[0]!r}\n"
+              "Usage:\n  oxr-mcp                  run the MCP server over stdio\n"
+              '  oxr-mcp ask "tables on page 4"   route and run a request locally (oxr-mcp ask --help)',
+              file=sys.stderr)
+        return 2
     from .server import main as serve
 
     serve()

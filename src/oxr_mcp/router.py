@@ -5,10 +5,11 @@ deliberately not an MCP tool: an MCP client is already a large model whose
 job is choosing tools, so asking a tiny model or a set of regexes to choose
 for it would add a round trip and a weaker decision-maker.
 
-Needle (cactus-needle) is optional. When it is installed and confident, it
-picks the tool and arguments on-device. Otherwise a deterministic rule router
-handles the common phrasings, so routing never depends on a cloud LLM and
-never hard-fails because an optional dependency is missing.
+Routing defaults to a deterministic rule router: in benchmarks it beat the
+optional Needle model on both accuracy and speed, so Needle is opt-in
+(``--router hybrid`` or ``--router needle``), never a surprise download or a
+slower, less accurate default. Either way routing never depends on a cloud
+LLM and never hard-fails because an optional dependency is missing.
 """
 
 from __future__ import annotations
@@ -44,6 +45,10 @@ class ToolCall:
 
 def _is_year(n: int) -> bool:
     # "the figures on page 2024" is a year that wandered in, not a page.
+    # Trade-off: a genuine page range in a very long document, such as
+    # "tables on pages 1990 to 1995", is dropped too, so the request
+    # returns all tables instead of that range. Years in queries are far
+    # more common than 1900+ page documents, so the guard stays.
     return 1900 <= n <= 2099
 
 
@@ -89,6 +94,8 @@ def _contains(text: str) -> Optional[str]:
         # "What does this document say about data retention?"
         r"(?:say|talk|written|write|discuss(?:es)?)\s+about\s+([A-Za-z0-9][\w -]{1,60}?)(?:\s+on pages?|\?|$)",
         r"what does (?:the|this) (?:document|report|paper|file) (?:say )?about\s+([A-Za-z0-9][\w -]{1,60}?)(?:\?|$)",
+        # "Find text about loss functions", "anything about revenue?"
+        r"(?:text|anything|something|passages?|paragraphs?|sections?|content|material)\s+about\s+([A-Za-z0-9][\w -]{1,60}?)(?:\s+on pages?|\s+in (?:the|this)|\?|$)",
     ]
     for pattern in patterns:
         m = re.search(pattern, text, re.I)
@@ -426,9 +433,10 @@ class NeedleRouter:
         )
 
 
-def make_router(kind: str = "hybrid") -> Any:
-    """rules: deterministic only. needle: raw Needle, no fallback (benchmark).
-    hybrid: Needle with confidence gate and rule fallback (CLI default)."""
+def make_router(kind: str = "rules") -> Any:
+    """rules: deterministic only (CLI default: fastest and most accurate in
+    benchmarks). needle: raw Needle, no fallback (benchmark).
+    hybrid: Needle with confidence gate and rule fallback, opt-in."""
     if kind == "rules":
         return RuleRouter()
     if kind == "needle":

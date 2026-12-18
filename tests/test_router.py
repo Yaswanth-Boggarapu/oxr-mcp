@@ -153,6 +153,38 @@ def test_cli_ask_dry_run(capsys):
     assert main(["ask", "--router", "rules", "what is the weather?"]) == 2
 
 
+def test_cli_default_router_is_rules(capsys):
+    """Re-review: hybrid measured worse than rules, so rules is the default
+    even when the needle extra is installed."""
+    import json
+
+    from oxr_mcp.cli import main
+    from oxr_mcp.router import RuleRouter, make_router
+
+    assert isinstance(make_router(), RuleRouter)
+    assert main(["ask", "--dry-run", "tables on page 4"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["tool"] == "get_tables" and out["source"] == "rules"
+
+
+def test_cli_unknown_argument_errors_instead_of_serving(capsys):
+    from oxr_mcp.cli import main
+
+    assert main(["aks", "tables on page 4"]) == 2
+    assert "Unknown argument" in capsys.readouterr().err
+    assert main(["--version"]) == 2
+    assert "Unknown argument" in capsys.readouterr().err
+    assert main(["--help"]) == 0
+
+
+def test_rule_router_text_about():
+    r = RuleRouter()
+    call = r.route("Find text about loss functions")
+    assert call.name == "get_blocks" and call.arguments["contains"] == "loss functions"
+    call = r.route("Anything about revenue?")
+    assert call.name == "get_blocks" and call.arguments["contains"] == "revenue"
+
+
 def test_cli_ask_executes_against_cache(tmp_path, monkeypatch, capsys):
     import json
 

@@ -1,0 +1,60 @@
+{
+  "name": "poneglyph",
+  "displayName": "Poneglyph",
+  "version": "0.2.0",
+  "description": "Read PDFs and scanned pages block by block: tables as rows, formulas as LaTeX, figures and text in reading order with bounding boxes. Parsing is done by SoMark OXR.",
+  "author": {
+    "name": "Yaswanth Boggarapu",
+    "url": "https://github.com/Yaswanth-Boggarapu"
+  },
+  "homepage": "https://github.com/Yaswanth-Boggarapu/oxr-mcp#readme",
+  "repository": "https://github.com/Yaswanth-Boggarapu/oxr-mcp",
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "keywords": [
+    "pdf",
+    "document-parsing",
+    "tables",
+    "formulas",
+    "rag",
+    "ocr"
+  ],
+  "documentationUrl": "https://github.com/Yaswanth-Boggarapu/oxr-mcp#readme",
+  "supportUrl": "https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues",
+  "privacyPolicyUrl": "https://github.com/Yaswanth-Boggarapu/oxr-mcp/blob/main/PRIVACY.md",
+  "userConfig": {
+    "oxr_base_url": {
+      "type": "string",
+      "title": "OXR API URL",
+      "description": "Where documents are sent for parsing. The default is SoMark's free public API. Set http://localhost:8000/v1 (or your server's address) to use your own self-hosted OXR instead.",
+      "default": "https://free-oxr.somark.ai/api/v1"
+    },
+    "oxr_api_key": {
+      "type": "string",
+      "title": "OXR API key",
+      "description": "Only needed if your OXR server checks keys. The free API and a default self-hosted OXR accept any value.",
+      "sensitive": true,
+      "default": "dummy"
+    }
+  },
+  "mcpServers": {
+    "poneglyph": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--quiet",
+        "--no-dev",
+        "--project",
+        "${CLAUDE_PLUGIN_ROOT}",
+        "poneglyph"
+      ],
+      "env": {
+        "UV_PROJECT_ENVIRONMENT": "${CLAUDE_PLUGIN_DATA}/venv",
+        "OXR_BASE_URL": "${user_config.oxr_base_url}",
+        "OXR_API_KEY": "${user_config.oxr_api_key}",
+        "OXR_CACHE_DIR": "${CLAUDE_PLUGIN_DATA}/cache"
+      }
+    }
+  }
+}

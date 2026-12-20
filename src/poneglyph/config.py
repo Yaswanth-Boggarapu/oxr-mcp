@@ -7,8 +7,18 @@ from pathlib import Path
 FREE_API = "https://free-oxr.somark.ai/api/v1"
 
 
+def _env(name: str) -> str | None:
+    """An env var, or None when it is unset, empty, or a plugin placeholder that
+    was never filled in (Claude Code passes ${user_config.KEY} through as-is when
+    the user leaves an optional setting blank on some versions)."""
+    value = os.environ.get(name, "").strip()
+    if not value or value.startswith("${"):
+        return None
+    return value
+
+
 def _env_float(name: str, default: float) -> float:
-    raw = os.environ.get(name)
+    raw = _env(name)
     if not raw:
         return default
     try:
@@ -28,15 +38,15 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        mode = os.environ.get("OXR_MODE", "async").lower()
+        mode = (_env("OXR_MODE") or "async").lower()
         if mode not in {"async", "sync"}:
             raise ValueError("OXR_MODE must be 'async' or 'sync'")
 
-        cache = os.environ.get("OXR_CACHE_DIR") or Path.home() / ".cache" / "oxr-mcp"
+        cache = _env("OXR_CACHE_DIR") or Path.home() / ".cache" / "poneglyph"
         return cls(
-            base_url=os.environ.get("OXR_BASE_URL", FREE_API).rstrip("/"),
+            base_url=(_env("OXR_BASE_URL") or FREE_API).rstrip("/"),
             # The free API and a local OXR server accept any key.
-            api_key=os.environ.get("OXR_API_KEY", "dummy"),
+            api_key=_env("OXR_API_KEY") or "dummy",
             mode=mode,
             timeout=_env_float("OXR_TIMEOUT", 600),
             poll_interval=_env_float("OXR_POLL_INTERVAL", 2),

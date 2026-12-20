@@ -1,4 +1,4 @@
-"""MCP server that lets an agent parse documents with OXR and query the result by block."""
+"""Poneglyph: an MCP server that parses documents with SoMark OXR and lets an agent read them block by block."""
 
 import logging
 from pathlib import Path
@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import httpx2 as httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .blocks import BLOCK_TYPES, iter_blocks, page_markdown, summarize, table_rows
@@ -32,7 +33,14 @@ logging.getLogger("httpx2").setLevel(logging.WARNING)
 settings = Settings.from_env()
 store = DocumentStore(settings.cache_dir)
 oxr = OXRClient(settings)
-mcp = MCPServer("oxr", instructions=INSTRUCTIONS)
+mcp = MCPServer("poneglyph", instructions=INSTRUCTIONS)
+
+# Every query tool only reads the local cache. parse_document is the one tool that
+# reaches outside: it sends the file to the OXR API (and downloads it first when
+# given a URL), then writes the result to the cache. Nothing is ever deleted.
+READ_CACHE = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
 
 
 def _load(doc_id: str) -> dict:
@@ -67,7 +75,16 @@ async def _read_source(source: str) -> tuple[bytes, str]:
     return data, name
 
 
-@mcp.tool()
+@mcp.tool(
+    title="Parse document",
+    annotations=ToolAnnotations(
+        title="Parse document",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=True,
+    ),
+)
 async def parse_document(
     source: Annotated[str, Field(description="Local file path or http(s) URL of a PDF or page image")],
     keep_header_footer: Annotated[bool, Field(description="Keep page headers and footers")] = False,
@@ -91,7 +108,7 @@ async def parse_document(
     return {**summarize(record), "cached": cached}
 
 
-@mcp.tool()
+@mcp.tool(title="List parsed documents", annotations=READ_CACHE.model_copy(update={"title": "List parsed documents"}))
 def list_documents() -> dict:
     """List documents already parsed and cached, newest first."""
     docs = [
@@ -106,7 +123,7 @@ def list_documents() -> dict:
     return {"count": len(docs), "documents": docs}
 
 
-@mcp.tool()
+@mcp.tool(title="Get blocks", annotations=READ_CACHE.model_copy(update={"title": "Get blocks"}))
 def get_blocks(
     doc_id: str,
     types: Annotated[list[str] | None, Field(description="Block types to keep, e.g. ['Table', 'Formula']. Omit for all")] = None,
@@ -131,7 +148,7 @@ def get_blocks(
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Get tables", annotations=READ_CACHE.model_copy(update={"title": "Get tables"}))
 def get_tables(
     doc_id: str,
     pages: Annotated[list[int] | None, Field(description="1-based page numbers. Omit for all pages")] = None,
@@ -158,7 +175,7 @@ def get_tables(
     return {"count": len(tables), "tables": tables}
 
 
-@mcp.tool()
+@mcp.tool(title="Get markdown", annotations=READ_CACHE.model_copy(update={"title": "Get markdown"}))
 def get_markdown(
     doc_id: str,
     pages: Annotated[list[int] | None, Field(description="1-based page numbers. Omit for the whole document")] = None,

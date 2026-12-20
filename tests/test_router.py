@@ -1,4 +1,4 @@
-from oxr_mcp.router import NeedleRouter, RuleRouter
+from poneglyph.router import NeedleRouter, RuleRouter
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
@@ -144,7 +144,7 @@ def test_raw_needle_has_no_fallback():
 def test_cli_ask_dry_run(capsys):
     import json
 
-    from oxr_mcp.cli import main
+    from poneglyph.cli import main
 
     assert main(["ask", "--router", "rules", "--dry-run", "tables on page 4"]) == 0
     out = json.loads(capsys.readouterr().out)
@@ -158,8 +158,8 @@ def test_cli_default_router_is_rules(capsys):
     even when the needle extra is installed."""
     import json
 
-    from oxr_mcp.cli import main
-    from oxr_mcp.router import RuleRouter, make_router
+    from poneglyph.cli import main
+    from poneglyph.router import RuleRouter, make_router
 
     assert isinstance(make_router(), RuleRouter)
     assert main(["ask", "--dry-run", "tables on page 4"]) == 0
@@ -168,7 +168,7 @@ def test_cli_default_router_is_rules(capsys):
 
 
 def test_cli_unknown_argument_errors_instead_of_serving(capsys):
-    from oxr_mcp.cli import main
+    from poneglyph.cli import main
 
     assert main(["aks", "tables on page 4"]) == 2
     assert "Unknown argument" in capsys.readouterr().err
@@ -191,8 +191,8 @@ def test_rule_router_text_about():
 def test_cli_ask_executes_against_cache(tmp_path, monkeypatch, capsys):
     import json
 
-    from oxr_mcp import cli, server
-    from oxr_mcp.store import DocumentStore
+    from poneglyph import cli, server
+    from poneglyph.store import DocumentStore
 
     cache = tmp_path / "cache"
     cache.mkdir()

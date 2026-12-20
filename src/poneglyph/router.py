@@ -1,6 +1,6 @@
-"""Local natural-language router for the five oxr-mcp tools.
+"""Local natural-language router for the five poneglyph tools.
 
-This backs the ``oxr-mcp ask`` CLI command, for use without an LLM. It is
+This backs the ``poneglyph ask`` CLI command, for use without an LLM. It is
 deliberately not an MCP tool: an MCP client is already a large model whose
 job is choosing tools, so asking a tiny model or a set of regexes to choose
 for it would add a round trip and a weaker decision-maker.
@@ -231,7 +231,7 @@ class RuleRouter:
 
 # Raw JSON schemas: accepted by needle.Needle / cactus.Cactus and kept simple
 # (single page/type slots) because small tool-call models do better with flat
-# arguments. Normalisation below expands them to the real oxr-mcp arguments.
+# arguments. Normalisation below expands them to the real poneglyph arguments.
 NEEDLE_TOOLS: list[dict[str, Any]] = [
     {"name": "parse_document", "description": "Parse a PDF or page image file path or URL into structured blocks. Use when the user gives a file or link to open, load or parse.",
      "parameters": {"type": "object", "properties": {
@@ -261,7 +261,7 @@ NEEDLE_TOOLS: list[dict[str, Any]] = [
 
 
 def normalize_needle_call(name: str, arguments: dict[str, Any], query: str, doc_id: Optional[str]) -> dict[str, Any]:
-    """Expand flat Needle arguments to real oxr-mcp arguments.
+    """Expand flat Needle arguments to real poneglyph arguments.
 
     Page ranges and multi-type requests are recovered from the query text,
     which is more reliable than asking a tiny model to emit arrays.
@@ -394,7 +394,7 @@ class NeedleRouter:
             if not self.fallback:
                 raise RuntimeError(
                     "cactus-needle is not available, so raw Needle routing cannot run. "
-                    "Install it with: pip install 'oxr-mcp[needle]'"
+                    "Install it with: pip install 'poneglyph[needle]'"
                 ) from self._agent_error
             call = self.rules.route(query, doc_id)
             if call:

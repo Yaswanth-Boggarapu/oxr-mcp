@@ -32,7 +32,7 @@ The plugin asks for three settings, and the defaults work with no setup. Read [C
 | Setting | Default | Meaning |
 |-|-|-|
 | OXR API URL | `https://free-oxr.somark.ai/api/v1` | Where documents are sent when no SoMark key is set. Point it at your own [self-hosted OXR](https://github.com/SoMarkAI/OXR#1-run-locally) to keep documents on your own machines. |
-| OXR API key | `dummy` | Only needed if your OXR server checks keys. |
+| OXR API key | blank | Only needed if your own OXR server checks keys. |
 | SoMark API key | blank | Set an `sk-` key from [somark.ai](https://somark.ai) to use SoMark's paid service instead. |
 
 The plugin runs on your computer, so it works in Claude Code and in Cowork running on your desktop. It does not load in claude.ai chat in a web browser.
@@ -116,12 +116,12 @@ Parsing happens once per file. Every query after that is served from the local c
 
 ## Configuration
 
-When run as a plugin, the three plugin settings above set `OXR_BASE_URL`, `OXR_API_KEY` and `SOMARK_API_KEY`, and the cache lives in the plugin's data folder. When run on its own, everything is an environment variable:
+When run as a plugin, the three plugin settings above reach the server as `CLAUDE_PLUGIN_OPTION_OXR_BASE_URL`, `CLAUDE_PLUGIN_OPTION_OXR_API_KEY` and `CLAUDE_PLUGIN_OPTION_SOMARK_API_KEY`, which take priority over the variables below, and the cache lives in the plugin's data folder. When run on its own, everything is an environment variable:
 
 | Variable | Default | Meaning |
 |-|-|-|
 | `OXR_BASE_URL` | `https://free-oxr.somark.ai/api/v1` | OXR API. Use `http://localhost:8000/v1` for a self-hosted OXR. |
-| `OXR_API_KEY` | `dummy` | The free API and self-hosted OXR accept any value. |
+| `OXR_API_KEY` | unset | Only needed if your OXR server checks keys; the free API and a default self-hosted OXR need none. |
 | `OXR_MODE` | `async` | `async` submits a task and polls it; `sync` waits on one request. |
 | `OXR_TIMEOUT` | `600` | Seconds before Poneglyph gives up on a document that is still queued. |
 | `OXR_WAIT` | `60` | Seconds one `parse_document` call waits before returning `pending`. |

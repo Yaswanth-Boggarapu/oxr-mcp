@@ -1,7 +1,7 @@
 {
   "name": "poneglyph",
   "displayName": "Poneglyph",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Read PDFs and scanned pages block by block: tables as rows, formulas as LaTeX, figures and text in reading order with bounding boxes. Parsing is done by SoMark OXR.",
   "author": {
     "name": "Yaswanth Boggarapu",
@@ -33,9 +33,8 @@
     "oxr_api_key": {
       "type": "string",
       "title": "OXR API key",
-      "description": "Only needed if your OXR server checks keys. The free API and a default self-hosted OXR accept any value.",
-      "sensitive": true,
-      "default": "dummy"
+      "description": "Only needed if your own OXR server checks keys. Leave blank for SoMark's free API and a default self-hosted OXR, which need no key.",
+      "sensitive": true
     },
     "somark_api_key": {
       "type": "string",
@@ -59,10 +58,10 @@
       ],
       "env": {
         "UV_PROJECT_ENVIRONMENT": "${CLAUDE_PLUGIN_DATA}/venv",
-        "OXR_BASE_URL": "${user_config.oxr_base_url}",
-        "OXR_API_KEY": "${user_config.oxr_api_key}",
         "OXR_CACHE_DIR": "${CLAUDE_PLUGIN_DATA}/cache",
-        "SOMARK_API_KEY": "${user_config.somark_api_key}"
+        "CLAUDE_PLUGIN_OPTION_OXR_BASE_URL": "${user_config.oxr_base_url}",
+        "CLAUDE_PLUGIN_OPTION_OXR_API_KEY": "${user_config.oxr_api_key}",
+        "CLAUDE_PLUGIN_OPTION_SOMARK_API_KEY": "${user_config.somark_api_key}"
       }
     }
   }

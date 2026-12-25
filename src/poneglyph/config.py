@@ -17,6 +17,14 @@ def _env(name: str) -> str | None:
     return value
 
 
+def _setting(name: str, option: str) -> str | None:
+    """A user setting. As a Claude plugin the value arrives as
+    CLAUDE_PLUGIN_OPTION_<KEY> (the name Anthropic's directory accepts), and it
+    wins over the plain variable, which may simply be inherited from the shell.
+    Run standalone, the plain variable (OXR_BASE_URL and so on) is used."""
+    return _env(f"CLAUDE_PLUGIN_OPTION_{option}") or _env(name)
+
+
 def _env_float(name: str, default: float) -> float:
     raw = _env(name)
     if not raw:
@@ -45,13 +53,13 @@ class Settings:
             raise ValueError("OXR_MODE must be 'async' or 'sync'")
 
         cache = _env("OXR_CACHE_DIR") or Path.home() / ".cache" / "poneglyph"
-        somark_key = _env("SOMARK_API_KEY")
-        backend, base_url = pick(_env("OXR_BASE_URL"), somark_key, _env("SOMARK_BASE_URL"))
+        somark_key = _setting("SOMARK_API_KEY", "SOMARK_API_KEY")
+        backend, base_url = pick(_setting("OXR_BASE_URL", "OXR_BASE_URL"), somark_key, _env("SOMARK_BASE_URL"))
         return cls(
             backend=backend,
             base_url=base_url.rstrip("/"),
             # The free API and a local OXR server accept any key.
-            api_key=somark_key or _env("OXR_API_KEY") or "dummy",
+            api_key=somark_key or _setting("OXR_API_KEY", "OXR_API_KEY") or "dummy",
             mode=mode,
             timeout=_env_float("OXR_TIMEOUT", 600),
             # an explicit OXR_POLL_INTERVAL wins; otherwise respect the backend's minimum

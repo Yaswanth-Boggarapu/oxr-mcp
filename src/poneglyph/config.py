@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-FREE_API = "https://free-oxr.somark.ai/api/v1"
+from .backends import FREE_API, Backend, pick  # noqa: F401  (FREE_API re-exported)
 
 
 def _env(name: str) -> str | None:
@@ -29,6 +29,7 @@ def _env_float(name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class Settings:
+    backend: Backend
     base_url: str
     api_key: str
     mode: str  # "async" polls the task, "sync" waits on one long request
@@ -43,12 +44,16 @@ class Settings:
             raise ValueError("OXR_MODE must be 'async' or 'sync'")
 
         cache = _env("OXR_CACHE_DIR") or Path.home() / ".cache" / "poneglyph"
+        somark_key = _env("SOMARK_API_KEY")
+        backend, base_url = pick(_env("OXR_BASE_URL"), somark_key, _env("SOMARK_BASE_URL"))
         return cls(
-            base_url=(_env("OXR_BASE_URL") or FREE_API).rstrip("/"),
+            backend=backend,
+            base_url=base_url.rstrip("/"),
             # The free API and a local OXR server accept any key.
-            api_key=_env("OXR_API_KEY") or "dummy",
+            api_key=somark_key or _env("OXR_API_KEY") or "dummy",
             mode=mode,
             timeout=_env_float("OXR_TIMEOUT", 600),
-            poll_interval=_env_float("OXR_POLL_INTERVAL", 2),
+            # an explicit OXR_POLL_INTERVAL wins; otherwise respect the backend's minimum
+            poll_interval=_env_float("OXR_POLL_INTERVAL", max(2, backend.min_poll_interval)),
             cache_dir=Path(cache).expanduser(),
         )

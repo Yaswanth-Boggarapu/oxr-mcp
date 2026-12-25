@@ -1,7 +1,7 @@
 {
   "name": "poneglyph",
   "displayName": "Poneglyph",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Read PDFs and scanned pages block by block: tables as rows, formulas as LaTeX, figures and text in reading order with bounding boxes. Parsing is done by SoMark OXR.",
   "author": {
     "name": "Yaswanth Boggarapu",
@@ -26,7 +26,7 @@
     "oxr_base_url": {
       "type": "string",
       "title": "OXR API URL",
-      "description": "Where documents are sent for parsing. The default is SoMark's free public API. Set http://localhost:8000/v1 (or your server's address) to use your own self-hosted OXR instead.",
+      "description": "Where documents are sent for parsing when no SoMark API key is set. The default is SoMark's free OXR API: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR. Set http://localhost:8000/v1 (or your server's address) to keep documents on your own OXR server.",
       "default": "https://free-oxr.somark.ai/api/v1"
     },
     "oxr_api_key": {
@@ -35,6 +35,13 @@
       "description": "Only needed if your OXR server checks keys. The free API and a default self-hosted OXR accept any value.",
       "sensitive": true,
       "default": "dummy"
+    },
+    "somark_api_key": {
+      "type": "string",
+      "title": "SoMark API key (optional)",
+      "description": "Set this to use SoMark's paid parsing service instead (up to 200 MB and 300 pages; SoMark states it never trains on customer documents). Get a key starting with sk- at somark.ai. Leave blank to use the OXR API URL above.",
+      "sensitive": true,
+      "default": ""
     }
   },
   "mcpServers": {
@@ -53,7 +60,8 @@
         "UV_PROJECT_ENVIRONMENT": "${CLAUDE_PLUGIN_DATA}/venv",
         "OXR_BASE_URL": "${user_config.oxr_base_url}",
         "OXR_API_KEY": "${user_config.oxr_api_key}",
-        "OXR_CACHE_DIR": "${CLAUDE_PLUGIN_DATA}/cache"
+        "OXR_CACHE_DIR": "${CLAUDE_PLUGIN_DATA}/cache",
+        "SOMARK_API_KEY": "${user_config.somark_api_key}"
       }
     }
   }

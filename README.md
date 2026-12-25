@@ -2,9 +2,9 @@
 
 Read PDFs and scanned pages block by block in Claude. Tables come back as rows, formulas as LaTeX, and figures and text in reading order, each with its page and bounding box.
 
-Poneglyph is an MCP server and Claude plugin. It sends documents to [SoMark OXR](https://github.com/SoMarkAI/OXR), a 1.3B document parsing model, caches the result on your computer, and gives Claude tools to pull out only the parts it needs: "the tables on pages 3 to 5", "every formula", "the paragraphs that mention revenue". It is named after ancient stone tablets of text that only a few can read.
+Poneglyph is an MCP server and Claude plugin. It sends documents to [SoMark OXR](https://github.com/SoMarkAI/OXR), a 1.3B document parsing model (or to SoMark's paid service, or your own OXR server), caches the result on your computer, and gives Claude tools to pull out only the parts it needs: "the tables on pages 3 to 5", "every formula", "the paragraphs that mention revenue". It is named after ancient stone tablets of text that only a few can read.
 
-Powered by [SoMark OXR](https://github.com/SoMarkAI/OXR). Poneglyph is an independent project and is not affiliated with or endorsed by SoMark or Anthropic.
+Powered by [SoMark OXR](https://github.com/SoMarkAI/OXR). Poneglyph is an independent project, not an official SoMark product, and is not affiliated with or endorsed by SoMark or Anthropic. SoMark has given permission for Poneglyph to use its free OXR API as the default.
 
 ## Why
 
@@ -27,12 +27,13 @@ On Claude Code versions before 2.1.275, add the marketplace first, then install:
 /plugin install poneglyph@poneglyph
 ```
 
-The plugin asks for two settings, and the defaults work with no setup:
+The plugin asks for three settings, and the defaults work with no setup. Read [Choosing a parsing service](#choosing-a-parsing-service) before parsing anything confidential.
 
 | Setting | Default | Meaning |
 |-|-|-|
-| OXR API URL | `https://free-oxr.somark.ai/api/v1` | Where documents are sent for parsing. Point it at your own [self-hosted OXR](https://github.com/SoMarkAI/OXR#1-run-locally) to keep documents on your own machines. |
+| OXR API URL | `https://free-oxr.somark.ai/api/v1` | Where documents are sent when no SoMark key is set. Point it at your own [self-hosted OXR](https://github.com/SoMarkAI/OXR#1-run-locally) to keep documents on your own machines. |
 | OXR API key | `dummy` | Only needed if your OXR server checks keys. |
+| SoMark API key | blank | Set an `sk-` key from [somark.ai](https://somark.ai) to use SoMark's paid service instead. |
 
 The plugin runs on your computer, so it works in Claude Code and in Cowork running on your desktop. It does not load in claude.ai chat in a web browser.
 
@@ -72,14 +73,30 @@ If `poneglyph` is not on Claude Desktop's PATH, use the full path that `which po
 
 Every tool declares a title and MCP annotations: the four query tools are marked read-only, and `parse_document` is marked as reaching an external service. None of them deletes anything.
 
+## Choosing a parsing service
+
+All three services speak the same API, so switching is a settings change. Every parse result says which service received the file (`parsed_by`) and what it does with it (`data_notice`).
+
+| | SoMark's free OXR API (default) | SoMark's paid service | Your own OXR server |
+|-|-|-|-|
+| How to choose it | Default settings | Set a SoMark API key | Set the OXR API URL to your server |
+| Per document | Up to 10 MB and 20 pages | Up to 200 MB and 300 pages | Whatever your server allows |
+| Your documents | Deleted within 30 days, **except ones SoMark selects to train and improve OXR**, which may be kept longer | SoMark states it never uses customer documents for training | Never leave your infrastructure |
+| Cost | Free, queued, no stability guarantee | 2,000 free pages a month, then paid ([pricing](https://somark.ai)) | Your hardware (a 24 GB NVIDIA GPU) |
+| Good for | Trying it out and public documents | Long documents, regular use, and confidential documents you're happy to send to SoMark | Confidential documents that must stay in-house |
+
+Do not send confidential documents to the free API. Poneglyph tells Claude this too: the parse tool's description asks Claude to warn you before uploading a document that looks confidential.
+
+The free-API limits and retention terms, and the paid service's figures, are as SoMark stated them in December 2026. SoMark reports that its paid service is more accurate and faster than OXR ([comparison](https://docs.somark.ai/en/documentation/somark-vs-oxr)).
+
 ## What Poneglyph sends, and where
 
-- **The documents you ask it to parse** go to the OXR API in the plugin's "OXR API URL" setting. By default that is SoMark's free public API, which SoMark operates under its own terms, with no uptime guarantee and a shared queue. Do not send confidential documents to it unless SoMark's terms suit you; self-host OXR instead.
-- **A URL you give `parse_document`** is downloaded from your computer, then sent to the OXR API like a local file.
-- **Parsed results** stay in a local cache on your computer.
+- **The documents you ask it to parse** go to the service chosen above. Files over that service's size or page limit are refused on your computer, before anything is uploaded, with a message explaining your options.
+- **A URL you give `parse_document`** is downloaded from your computer, then uploaded to that service like a local file.
+- **Parsed results** stay in a local cache on your computer, so a file is never uploaded twice.
 - **Nothing else.** There is no telemetry, and the developer runs no server.
 
-See the [Privacy Policy](#privacy-policy) below for the details.
+Poneglyph sends one document at a time. If the service says it is busy (HTTP 429), Poneglyph waits for the current task and retries, as SoMark asks.
 
 ## How it works
 
@@ -97,7 +114,7 @@ Parsing happens once per file. Every query after that is served from the local c
 
 ## Configuration
 
-When run as a plugin, the two plugin settings above set `OXR_BASE_URL` and `OXR_API_KEY`, and the cache lives in the plugin's data folder. When run on its own, everything is an environment variable:
+When run as a plugin, the three plugin settings above set `OXR_BASE_URL`, `OXR_API_KEY` and `SOMARK_API_KEY`, and the cache lives in the plugin's data folder. When run on its own, everything is an environment variable:
 
 | Variable | Default | Meaning |
 |-|-|-|
@@ -107,6 +124,8 @@ When run as a plugin, the two plugin settings above set `OXR_BASE_URL` and `OXR_
 | `OXR_TIMEOUT` | `600` | Seconds to wait for one document. |
 | `OXR_POLL_INTERVAL` | `2` | Seconds between status checks in async mode. |
 | `OXR_CACHE_DIR` | `~/.cache/poneglyph` | Where parsed results are kept. |
+| `SOMARK_API_KEY` | unset | An `sk-` key. When set, documents go to SoMark's paid service instead of `OXR_BASE_URL`. |
+| `SOMARK_BASE_URL` | `https://somark.ai/api/v1` | SoMark's API. Use `https://somark.cn/api/v1` in mainland China. |
 
 ## Example prompts
 
@@ -119,7 +138,10 @@ When run as a plugin, the two plugin settings above set `OXR_BASE_URL` and `OXR_
 
 - **The plugin's server doesn't start:** check that `uv --version` works in a terminal. Claude Code starts the server with `uv`, so uv must be on your PATH.
 - **The first parse is slow or times out:** the free API has a shared queue. Long documents can take minutes; raise `OXR_TIMEOUT` when running standalone, or self-host OXR.
-- **"Could not reach OXR":** the OXR API URL is wrong or the service is down. Check the URL setting, and try again later if you use the free API.
+- **"... has 41 pages; SoMark's free OXR API accepts at most 20 pages":** the free API takes up to 10 MB and 20 pages per document. Split the file, set a SoMark API key, or use your own OXR server.
+- **"... is busy and kept asking us to wait":** the free API's queue is full. Try again in a few minutes.
+- **"SoMark rejected the API key" or "no pages left":** check your key and your plan's usage at somark.ai.
+- **"Could not reach ...":** the URL is wrong or the service is down. Check the settings, and try again later if you use the free API.
 - **"No parsed document with id ...":** call `parse_document` first, or use `list_documents` to see what is cached.
 - **Stale or unwanted results:** call `parse_document` with `refresh` set to true, or delete the cache folder.
 
@@ -176,12 +198,14 @@ claude plugin validate .claude-plugin/marketplace.json
 
 ## Support
 
-Report bugs and ask questions in [GitHub issues](https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues).
+Email CONTACT_EMAIL, or report bugs and ask questions in [GitHub issues](https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues). Please report security issues by email, not in a public issue.
 
 ## Privacy Policy
 
-Poneglyph collects nothing for its developer: there is no telemetry and no developer-run server. Documents you parse are sent to the OXR API you configure (SoMark's free API by default, operated under SoMark's own terms), and parsed results are kept only in a local cache on your computer until you delete them. The full policy, covering what is collected, where it goes, third-party sharing, retention and contact, is in [PRIVACY.md](PRIVACY.md).
+Poneglyph collects nothing for its developer: there is no telemetry and no developer-run server. Documents you parse are uploaded to the parsing service you choose. By default that is SoMark's free OXR API, which deletes documents within 30 days except ones SoMark selects to train and improve OXR, which it may keep longer; for confidential documents, use your own OXR server or a SoMark API key. Parsed results are kept only in a local cache on your computer until you delete them. The full policy, covering what is collected, where it goes, third-party sharing, retention and contact, is in [PRIVACY.md](PRIVACY.md).
 
 ## License
 
-MIT for this repository's code. OXR itself is under the [OXR Open Source License](https://github.com/SoMarkAI/OXR/blob/main/LICENSE) (Apache 2.0 with additional terms): if you offer a product or service built on OXR to others, you must show "Powered by SoMark OXR" with a link to the OXR repository, and organisations above USD 2M in funding or annual revenue need a commercial license from SoMark, including for internal use.
+MIT for this repository's code.
+
+OXR itself is under the [OXR Open Source License](https://github.com/SoMarkAI/OXR/blob/main/LICENSE) (Apache 2.0 with additional terms). Personal use and non-commercial research are free. Organisations whose funding or annual revenue, counted together with their affiliates, exceeds USD 2M need a commercial license from SoMark for any use of OXR, including internal use. If you offer a product or service built on OXR to others without a commercial license, you must show "Powered by SoMark OXR" with a link to the OXR repository. Read the license for the exact terms. SoMark's paid service is covered by your own agreement with SoMark.

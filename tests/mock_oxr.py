@@ -52,7 +52,8 @@ MARKDOWN = (
 )
 
 TASKS: dict[str, dict] = {}
-CALLS = {"parse": 0}
+CALLS = {"parse": 0, "busy": 0}
+SEEN: dict[str, int] = {}  # submissions per file name, to simulate "busy once, then OK"
 
 
 def _error(message: str, code: int = 1133) -> JSONResponse:
@@ -92,10 +93,31 @@ async def parse_sync(request: Request):
     })
 
 
+def _simulated_failure(name: str):
+    """File names trigger the service behaviours the client must handle."""
+    SEEN[name] = SEEN.get(name, 0) + 1
+    if "busy429" in name and SEEN[name] == 1:
+        CALLS["busy"] += 1
+        return JSONResponse({"detail": "Too Many Requests"}, status_code=429, headers={"Retry-After": "0"})
+    if "busy1101" in name and SEEN[name] == 1:
+        CALLS["busy"] += 1
+        return _error("Parsing requests too frequent", code=1101)
+    if "alwaysbusy" in name:
+        return JSONResponse({"detail": "Too Many Requests"}, status_code=429, headers={"Retry-After": "0"})
+    if "quota" in name:
+        return _error("Insufficient remaining pages", code=1123)
+    if "badkey" in name:
+        return _error("Invalid API key", code=1107)
+    return None
+
+
 async def parse_async(request: Request):
     name, err = await _validated_upload(request)
     if err:
         return err
+    failure = _simulated_failure(name)
+    if failure is not None:
+        return failure
     task_id = str(uuid.uuid4())
     TASKS[task_id] = {"name": name, "checks": 0}
     return JSONResponse({"code": 0, "message": "ok", "warnings": [],

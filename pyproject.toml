@@ -1,12 +1,12 @@
 [project]
 name = "poneglyph"
-version = "0.2.0"
+version = "0.3.0"
 description = "MCP server and Claude plugin that lets AI agents read documents block by block: tables, formulas, figures and text with bounding boxes, parsed by SoMark OXR"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "Yaswanth Boggarapu" }]
-dependencies = ["mcp>=2.3,<3"]
+dependencies = ["mcp>=2.3,<3", "pypdf>=5,<7"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

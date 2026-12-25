@@ -1,5 +1,6 @@
 """Querying parsed OXR output: filter blocks, summarise a document, read tables."""
 
+import re
 from collections import Counter
 from html.parser import HTMLParser
 
@@ -99,6 +100,50 @@ def iter_blocks(record: dict, types=None, pages=None, query: str | None = None):
                 "bbox": block["bbox"],
                 "bbox_relative": _relative_bbox(block["bbox"], size),
             }
+
+
+# "Table 3." / "TABLE IV:" / "Tab. 2" and "Figure 4." / "Fig. 2", optionally in bold.
+TABLE_LABEL = re.compile(r"^\s*(?:\*\*)?\s*(?:table|tab\.)\s*(?:\d+|[ivxlc]+)\b", re.IGNORECASE)
+FIGURE_LABEL = re.compile(r"^\s*(?:\*\*)?\s*(?:figure|fig\.?)\s*\d+", re.IGNORECASE)
+MAX_LABELLED_GAP = 3  # blocks between a table and a caption that names a table
+MAX_UNLABELLED_GAP = 2
+
+
+def table_captions(page_blocks: list[dict]) -> dict[int, dict]:
+    """Choose each table's caption on one page. Returns {table order: caption block}.
+
+    Nearest-block matching gets real papers wrong: it hands a table the caption
+    of the figure next to it, gives two tables the same caption, and picks up
+    paragraphs the layout model labelled as captions. So, on each page:
+      * a figure's caption ("Figure 4. ...") is never used for a table;
+      * captions that name a table ("Table 3. ...") win over unlabelled ones,
+        and may be typed Text as well as Caption, since OXR sometimes types them so;
+      * once any caption on the page names a table, unlabelled ones are ignored;
+      * each caption goes to at most one table, closest pairs first, and a
+        caption above the table beats one the same distance below.
+    """
+    tables = [b for b in page_blocks if b["type"] == "Table"]
+    labelled = [b for b in page_blocks
+                if b["type"] in {"Caption", "Text"} and TABLE_LABEL.match(b["content"])]
+    unlabelled = [] if labelled else [
+        b for b in page_blocks
+        if b["type"] == "Caption" and not FIGURE_LABEL.match(b["content"])
+    ]
+    pairs = []
+    for table in tables:
+        for group, limit, rank in ((labelled, MAX_LABELLED_GAP, 0), (unlabelled, MAX_UNLABELLED_GAP, 1)):
+            for caption in group:
+                gap = abs(caption["order"] - table["order"])
+                if gap <= limit:
+                    pairs.append(((rank, gap, caption["order"] > table["order"]), table["order"], caption))
+    pairs.sort(key=lambda pair: pair[0])
+    chosen: dict[int, dict] = {}
+    used: set[int] = set()
+    for _, table_order, caption in pairs:
+        if table_order not in chosen and caption["order"] not in used:
+            chosen[table_order] = caption
+            used.add(caption["order"])
+    return chosen
 
 
 def summarize(record: dict) -> dict:

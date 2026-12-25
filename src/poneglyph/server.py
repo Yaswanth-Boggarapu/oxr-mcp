@@ -18,7 +18,7 @@ from pydantic import Field
 
 from . import hosted
 from .backends import SOMARK, SOMARK_API
-from .blocks import BLOCK_TYPES, iter_blocks, page_markdown, summarize, table_rows
+from .blocks import BLOCK_TYPES, iter_blocks, page_markdown, summarize, table_captions, table_rows
 from .client import OXRClient, OXRError, ParseOptions
 from .config import Settings
 from .pages import count_pages
@@ -462,13 +462,13 @@ def get_tables(
     tables = []
     for page_no in sorted({b["page"] for b in iter_blocks(record, pages=pages)}):
         page_blocks = list(iter_blocks(record, pages=[page_no]))
-        captions = [b for b in page_blocks if b["type"] == "Caption"]
+        captions = table_captions(page_blocks)
         for block in (b for b in page_blocks if b["type"] == "Table"):
-            near = min(captions, key=lambda c: abs(c["order"] - block["order"]), default=None)
+            caption = captions.get(block["order"])
             entry = {
                 "page": page_no,
                 "order": block["order"],
-                "caption": near["content"] if near and abs(near["order"] - block["order"]) <= 2 else None,
+                "caption": caption["content"] if caption else None,
                 "bbox": block["bbox"],
                 "content": block["content"],
             }

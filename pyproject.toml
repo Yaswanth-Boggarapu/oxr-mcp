@@ -1,6 +1,6 @@
 [project]
 name = "poneglyph"
-version = "0.4.0"
+version = "0.4.1"
 description = "MCP server and Claude plugin that lets AI agents read documents block by block: tables, formulas, figures and text with bounding boxes, parsed by SoMark OXR"
 readme = "README.md"
 requires-python = ">=3.12"

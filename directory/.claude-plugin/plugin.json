@@ -1,7 +1,7 @@
 {
   "name": "poneglyph",
   "displayName": "Poneglyph",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Read PDFs and scanned pages from a URL block by block: tables as rows, formulas as LaTeX, figures and text in reading order with bounding boxes. Powered by SoMark OXR.",
   "author": {
     "name": "Yaswanth Boggarapu",

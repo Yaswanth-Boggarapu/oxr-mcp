@@ -41,6 +41,16 @@ SOMARK_ERRORS = {
     1102: "The parsing task timed out on the service. Try again, or split the document.",
 }
 BUSY_CODES = {1101, 1124}
+
+# SoMark's docs list lowercase statuses, but the live free API answers 'SUCCESS'.
+# Compare case-insensitively and accept common synonyms, so a wording change on
+# the service side can't leave us polling a finished task until the timeout.
+DONE_STATUSES = {"success", "succeeded", "completed", "complete", "done", "finished"}
+FAILED_STATUSES = {"failed", "failure", "fail", "error", "cancelled", "canceled"}
+
+
+def _status(data: dict) -> str:
+    return str(data.get("status") or "").strip().lower()
 BACKOFF = (5, 10, 20, 30, 30, 30)  # seconds; the free API queues one task at a time
 
 
@@ -92,7 +102,7 @@ class OXRClient:
         self.settings = settings
         self._transport = transport  # tests inject a mock here
         self._backoff = backoff
-        # One document at a time: SoMark asks free-API users to wait for the current
+        # One upload at a time: SoMark asks free-API users to wait for the current
         # task to finish before sending another, and it keeps paid quotas predictable.
         self._one_at_a_time = anyio.Lock()
 
@@ -103,26 +113,69 @@ class OXRClient:
             transport=self._transport,
         )
 
-    async def parse(self, data: bytes, file_name: str, options: ParseOptions) -> dict:
-        """Parse one document. Returns {"result": {...}, "metadata": {...}}."""
-        form = {"api_key": self.settings.api_key, **options.form_fields()}
-        files = {"file": (file_name, data, "application/octet-stream")}
-        deadline = time.monotonic() + self.settings.timeout
-        where = self.settings.backend.label
+    def _form(self, options: ParseOptions) -> dict:
+        return {"api_key": self.settings.api_key, **options.form_fields()}
 
-        try:
-            async with self._one_at_a_time, self._client() as client:
-                if self.settings.mode == "sync":
-                    data = await self._post(client, "/parse/sync", form, files, deadline)
-                    return self._result(data)
-                return await self._parse_async(client, form, files, deadline)
-        except httpx.TimeoutException:
-            raise OXRError(
+    def _deadline(self, seconds: float | None = None) -> float:
+        return time.monotonic() + (self.settings.timeout if seconds is None else seconds)
+
+    def _transport_error(self, error: Exception) -> OXRError:
+        where = self.settings.backend.label
+        if isinstance(error, httpx.TimeoutException):
+            return OXRError(
                 f"{where} did not answer within {self.settings.timeout:.0f}s. "
                 "Raise OXR_TIMEOUT for long documents."
-            ) from None
+            )
+        return OXRError(f"Could not reach {where} at {self.settings.base_url}: {error}")
+
+    async def parse(self, data: bytes, file_name: str, options: ParseOptions) -> dict:
+        """Parse one document and wait for it. Returns {"result": {...}, "metadata": {...}}."""
+        if self.settings.mode == "sync":
+            files = {"file": (file_name, data, "application/octet-stream")}
+            try:
+                async with self._one_at_a_time, self._client() as client:
+                    body = await self._post(client, "/parse/sync", self._form(options), files, self._deadline())
+            except httpx.RequestError as error:
+                raise self._transport_error(error) from None
+            return self._result(body)
+        task_id = await self.submit(data, file_name, options)
+        parsed = await self.wait(task_id, self.settings.timeout)
+        if parsed is None:
+            raise OXRError(f"Task {task_id} was not finished after {self.settings.timeout:.0f}s")
+        return parsed
+
+    async def submit(self, data: bytes, file_name: str, options: ParseOptions) -> str:
+        """Upload a document as an async task and return its task_id."""
+        files = {"file": (file_name, data, "application/octet-stream")}
+        try:
+            async with self._one_at_a_time, self._client() as client:
+                body = await self._post(client, "/parse/async", self._form(options), files, self._deadline())
         except httpx.RequestError as error:
-            raise OXRError(f"Could not reach {where} at {self.settings.base_url}: {error}") from None
+            raise self._transport_error(error) from None
+        task_id = body.get("task_id")
+        if not task_id:
+            raise OXRError("The parsing service accepted the upload but returned no task_id")
+        return task_id
+
+    async def wait(self, task_id: str, seconds: float) -> dict | None:
+        """Poll a task for up to `seconds`. Returns the parsed result, or None if it
+        is still queued or running when the time is up."""
+        check = {"task_id": task_id, "api_key": self.settings.api_key}
+        deadline = self._deadline(seconds)
+        try:
+            async with self._client() as client:
+                while True:
+                    data = await self._post(client, "/parse/async_check", check, None, self._deadline())
+                    status = _status(data)
+                    if status in DONE_STATUSES or (data.get("result") or {}).get("outputs"):
+                        return self._result(data)
+                    if status in FAILED_STATUSES:
+                        raise OXRError(f"The service could not parse the document: {data.get('error') or status}")
+                    if time.monotonic() + self.settings.poll_interval > deadline:
+                        return None
+                    await anyio.sleep(self.settings.poll_interval)
+        except httpx.RequestError as error:
+            raise self._transport_error(error) from None
 
     async def _post(self, client, path, form, files, deadline) -> dict:
         """POST and unwrap, waiting and retrying while the service says it's busy."""
@@ -138,23 +191,6 @@ class OXRClient:
                     ) from None
                 await anyio.sleep(wait)
         raise AssertionError("unreachable")
-
-    async def _parse_async(self, client, form, files, deadline) -> dict:
-        task_id = (await self._post(client, "/parse/async", form, files, deadline))["task_id"]
-        check = {"task_id": task_id, "api_key": self.settings.api_key}
-
-        while True:
-            data = await self._post(client, "/parse/async_check", check, None, deadline)
-            status = data.get("status")
-            if status == "success":
-                return self._result(data)
-            if status == "failed":
-                raise OXRError(f"The service could not parse the document: {data.get('error')}")
-            if time.monotonic() > deadline:
-                raise OXRError(
-                    f"Task {task_id} still '{status}' after {self.settings.timeout:.0f}s"
-                )
-            await anyio.sleep(self.settings.poll_interval)
 
     @staticmethod
     def _result(data: dict) -> dict:

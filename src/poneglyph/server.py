@@ -1,6 +1,7 @@
 """Poneglyph: an MCP server that parses documents with SoMark OXR and lets an agent read them block by block."""
 
 import logging
+import time
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlparse
@@ -120,7 +121,7 @@ async def parse_document(
     table_format: Annotated[Literal["html", "markdown"], Field(description="How OXR writes tables")] = "html",
     refresh: Annotated[bool, Field(description="Parse again even if a cached result exists")] = False,
 ) -> dict:
-    """Parse a PDF or page image and cache the result. Returns a doc_id, page count, block counts by type, an outline of titles, and parsed_by and data_notice saying which service received the file.
+    """Parse a PDF or page image and cache the result. Returns status "done" with a doc_id, page count, block counts by type, an outline of titles, and parsed_by and data_notice saying which service received the file. If the service is still working after about a minute, returns status "pending" instead: call parse_document again with the same source to keep waiting, without uploading again.
 
     This uploads the file to the parsing service the user configured. By default that is SoMark's free OXR API: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR, which it may keep longer. Before parsing a document that looks confidential, tell the user and suggest self-hosting OXR or a SoMark API key instead. Already-parsed files are served from the local cache without uploading again.
     """
@@ -128,17 +129,61 @@ async def parse_document(
     options = ParseOptions(keep_header_footer=keep_header_footer, table_format=table_format)
     doc_id = document_id(data, options, settings.backend.kind)
 
-    record = None if refresh else store.get(doc_id)
-    cached = record is not None
-    if record is None:
-        _check_limits(data, name)
-        try:
-            parsed = await oxr.parse(data, name, options)
-        except OXRError as error:
-            raise ToolError(str(error)) from None
-        record = store.put(doc_id, source, options, parsed, settings.backend)
+    if refresh:
+        store.drop_pending(doc_id)
+    else:
+        record = store.get(doc_id)
+        if record is not None:
+            return {**summarize(record), "status": "done", "cached": True}
 
-    return {**summarize(record), "cached": cached}
+    try:
+        if settings.mode == "sync":
+            _check_limits(data, name)
+            parsed = await oxr.parse(data, name, options)
+        else:
+            parsed = await _submit_or_resume(doc_id, data, name, options)
+            if parsed is None:
+                return _pending_reply(doc_id, name)
+    except OXRError as error:
+        store.drop_pending(doc_id)
+        raise ToolError(str(error)) from None
+
+    store.drop_pending(doc_id)
+    record = store.put(doc_id, source, options, parsed, settings.backend)
+    return {**summarize(record), "status": "done", "cached": False}
+
+
+async def _submit_or_resume(doc_id: str, data: bytes, name: str, options: ParseOptions) -> dict | None:
+    """Wait up to settings.wait on this file's task, submitting it only if it isn't
+    already running. Returns the result, or None while the service is still busy."""
+    pending = store.get_pending(doc_id)
+    if pending and time.time() - pending["submitted_at"] > settings.timeout:
+        store.drop_pending(doc_id)
+        raise OXRError(
+            f"{settings.backend.label} did not finish {name} within {settings.timeout / 60:.0f} minutes, "
+            "so Poneglyph gave up on that task. Try again later, or use a SoMark API key or your own OXR server."
+        )
+    if pending is None:
+        _check_limits(data, name)
+        pending = store.put_pending(doc_id, await oxr.submit(data, name, options), settings.backend.kind)
+    return await oxr.wait(pending["task_id"], settings.wait)
+
+
+def _pending_reply(doc_id: str, name: str) -> dict:
+    pending = store.get_pending(doc_id) or {}
+    waited = time.time() - pending.get("submitted_at", time.time())
+    return {
+        "status": "pending",
+        "doc_id": doc_id,
+        "file_name": name,
+        "parsed_by": settings.backend.label,
+        "waiting_seconds": round(waited),
+        "message": (
+            f"{name} is uploaded and still in {settings.backend.label}'s queue after {waited:.0f}s. "
+            "Tell the user it is queued, then call parse_document again with the same source to keep "
+            "waiting. It will not be uploaded again."
+        ),
+    }
 
 
 @mcp.tool(title="List parsed documents", annotations=READ_CACHE.model_copy(update={"title": "List parsed documents"}))

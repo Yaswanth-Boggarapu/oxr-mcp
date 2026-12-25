@@ -81,3 +81,29 @@ def test_somark_error_codes_are_explained(code, expected):
 def test_sends_documented_element_formats():
     fields = ParseOptions(table_format="markdown").form_fields()
     assert json.loads(fields["element_formats"]) == {"table": "markdown", "formula": "latex", "image": "url"}
+
+
+@pytest.mark.parametrize("word", ["SUCCESS", "success", "Succeeded", "COMPLETED"])
+def test_finished_status_is_recognised_in_any_case(word):
+    """Regression: the live free API says 'SUCCESS'; we used to poll it until the timeout."""
+    transport, calls = _scripted([_ok({"task_id": "t1"}), _ok({"status": word, "result": OK_RESULT})])
+    assert _parse(OXRClient(_settings(), transport))["result"]["file_name"] == "a.pdf"
+    assert calls.count("/api/v1/parse/async_check") == 1
+
+
+def test_result_with_outputs_counts_as_done_whatever_the_status_says():
+    transport, _ = _scripted([_ok({"task_id": "t1"}), _ok({"status": "ok?", "result": OK_RESULT})])
+    assert _parse(OXRClient(_settings(), transport))["result"]["file_name"] == "a.pdf"
+
+
+def test_failed_status_in_capitals_raises():
+    transport, _ = _scripted([_ok({"task_id": "t1"}), _ok({"status": "FAILED", "error": "bad scan"})])
+    with pytest.raises(OXRError, match="bad scan"):
+        _parse(OXRClient(_settings(), transport))
+
+
+def test_wait_returns_none_while_still_running():
+    transport, _ = _scripted([_ok({"status": "PROCESSING"})] * 50)
+    s = _settings()
+    client = OXRClient(Settings(**{**s.__dict__, "poll_interval": 0.01}), transport)
+    assert anyio.run(client.wait, "t1", 0.05) is None

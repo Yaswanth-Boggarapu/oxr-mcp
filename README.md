@@ -98,6 +98,8 @@ The free-API limits and retention terms, and the paid service's figures, are as 
 
 Poneglyph sends one document at a time. If the service says it is busy (HTTP 429), Poneglyph waits for the current task and retries, as SoMark asks.
 
+A parse that takes longer than about a minute doesn't block Claude. `parse_document` returns `status: "pending"`, Claude tells you the document is queued, and calling it again with the same file keeps waiting on the same task without uploading it again.
+
 ## How it works
 
 ```mermaid
@@ -121,7 +123,8 @@ When run as a plugin, the three plugin settings above set `OXR_BASE_URL`, `OXR_A
 | `OXR_BASE_URL` | `https://free-oxr.somark.ai/api/v1` | OXR API. Use `http://localhost:8000/v1` for a self-hosted OXR. |
 | `OXR_API_KEY` | `dummy` | The free API and self-hosted OXR accept any value. |
 | `OXR_MODE` | `async` | `async` submits a task and polls it; `sync` waits on one request. |
-| `OXR_TIMEOUT` | `600` | Seconds to wait for one document. |
+| `OXR_TIMEOUT` | `600` | Seconds before Poneglyph gives up on a document that is still queued. |
+| `OXR_WAIT` | `60` | Seconds one `parse_document` call waits before returning `pending`. |
 | `OXR_POLL_INTERVAL` | `2` | Seconds between status checks in async mode. |
 | `OXR_CACHE_DIR` | `~/.cache/poneglyph` | Where parsed results are kept. |
 | `SOMARK_API_KEY` | unset | An `sk-` key. When set, documents go to SoMark's paid service instead of `OXR_BASE_URL`. |
@@ -137,7 +140,8 @@ When run as a plugin, the three plugin settings above set `OXR_BASE_URL`, `OXR_A
 ## Troubleshooting
 
 - **The plugin's server doesn't start:** check that `uv --version` works in a terminal. Claude Code starts the server with `uv`, so uv must be on your PATH.
-- **The first parse is slow or times out:** the free API has a shared queue. Long documents can take minutes; raise `OXR_TIMEOUT` when running standalone, or self-host OXR.
+- **`parse_document` says "pending":** the document is uploaded and waiting in the service's queue. Ask Claude to check again in a minute; it won't upload the file twice. The free API has one shared queue, so this is common at busy times.
+- **"did not finish ... so Poneglyph gave up on that task":** the free API kept it queued for over 10 minutes. Try again later, use a SoMark API key, or raise `OXR_TIMEOUT` when running standalone.
 - **"... has 41 pages; SoMark's free OXR API accepts at most 20 pages":** the free API takes up to 10 MB and 20 pages per document. Split the file, set a SoMark API key, or use your own OXR server.
 - **"... is busy and kept asking us to wait":** the free API's queue is full. Try again in a few minutes.
 - **"SoMark rejected the API key" or "no pages left":** check your key and your plan's usage at somark.ai.

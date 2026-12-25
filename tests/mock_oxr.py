@@ -121,7 +121,7 @@ async def parse_async(request: Request):
     task_id = str(uuid.uuid4())
     TASKS[task_id] = {"name": name, "checks": 0}
     return JSONResponse({"code": 0, "message": "ok", "warnings": [],
-                         "data": {"task_id": task_id, "status": "queuing"}})
+                         "data": {"task_id": task_id, "status": "QUEUING"}})
 
 
 async def async_check(request: Request):
@@ -131,13 +131,15 @@ async def async_check(request: Request):
         return _error(f"Task not found: {form.get('task_id')}")
     task["checks"] += 1
     base = {"record_id": None, "task_id": form["task_id"], "file_name": task["name"], "metadata": {}}
-    if task["checks"] < 2:  # first poll: still running
-        data = {**base, "status": "processing", "result": None, "error": None}
+    # The live free API answers in capitals ('SUCCESS'), unlike SoMark's docs; mirror it.
+    finish_after = 8 if "slow" in task["name"] else 2
+    if task["checks"] < finish_after:  # still running
+        data = {**base, "status": "PROCESSING", "result": None, "error": None}
     elif "broken" in task["name"]:
-        data = {**base, "status": "failed", "result": None,
+        data = {**base, "status": "FAILED", "result": None,
                 "error": "Unable to decode document into valid page images."}
     else:
-        data = {**base, "status": "success", "result": _result(task["name"]), "error": None,
+        data = {**base, "status": "SUCCESS", "result": _result(task["name"]), "error": None,
                 "metadata": {"page_num": 2, "processing_time_ms": 1234}}
     return JSONResponse({"code": 0, "message": "ok", "warnings": [], "data": data})
 

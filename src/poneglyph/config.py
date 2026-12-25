@@ -36,6 +36,7 @@ class Settings:
     timeout: float
     poll_interval: float
     cache_dir: Path
+    wait: float = 60.0  # how long one parse_document call waits before returning "pending"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -56,4 +57,5 @@ class Settings:
             # an explicit OXR_POLL_INTERVAL wins; otherwise respect the backend's minimum
             poll_interval=_env_float("OXR_POLL_INTERVAL", max(2, backend.min_poll_interval)),
             cache_dir=Path(cache).expanduser(),
+            wait=_env_float("OXR_WAIT", 60),
         )

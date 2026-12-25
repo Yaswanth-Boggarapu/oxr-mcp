@@ -182,3 +182,26 @@ def test_parse_tool_description_warns_before_upload(make_env):
         assert "30 days" in tool.description and "confidential" in tool.description
 
     anyio.run(_session_run, make_env(), body)
+
+
+def test_slow_parse_returns_pending_then_resumes_without_reuploading(make_env, tmp_path):
+    slow = tmp_path / "slow.pdf"
+    slow.write_bytes(b"%PDF-1.7 a slow document")
+    env = {**make_env(), "OXR_WAIT": "0.1", "OXR_POLL_INTERVAL": "0.05"}
+
+    async def body(session):
+        before = CALLS["parse"]
+        first = _data(await session.call_tool("parse_document", {"source": str(slow)}))
+        assert first["status"] == "pending" and "call parse_document again" in first["message"]
+
+        for _ in range(20):  # the mock finishes after 8 status checks
+            reply = _data(await session.call_tool("parse_document", {"source": str(slow)}))
+            if reply["status"] == "done":
+                break
+        assert reply["status"] == "done" and reply["pages"] == 2 and reply["cached"] is False
+        assert CALLS["parse"] == before + 1  # uploaded once, however many times we asked
+
+        again = _data(await session.call_tool("parse_document", {"source": str(slow)}))
+        assert again["status"] == "done" and again["cached"] is True
+
+    anyio.run(_session_run, env, body)

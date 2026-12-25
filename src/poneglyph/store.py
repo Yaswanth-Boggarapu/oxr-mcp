@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,6 +60,30 @@ class DocumentStore:
             json.dump(record, fh, ensure_ascii=False)
         os.replace(tmp, self._path(doc_id))
         return record
+
+    # A task submitted to the service but not finished yet. Kept on disk so the next
+    # parse_document call for the same file picks it up instead of uploading again.
+    def _pending_path(self, doc_id: str) -> Path:
+        return self._path(doc_id).parent / "pending" / f"{doc_id}.json"
+
+    def get_pending(self, doc_id: str) -> dict | None:
+        try:
+            return json.loads(self._pending_path(doc_id).read_text(encoding="utf-8"))
+        except (KeyError, OSError, ValueError):
+            return None
+
+    def put_pending(self, doc_id: str, task_id: str, backend_kind: str) -> dict:
+        entry = {"task_id": task_id, "backend": backend_kind, "submitted_at": time.time()}
+        path = self._pending_path(doc_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(entry), encoding="utf-8")
+        return entry
+
+    def drop_pending(self, doc_id: str) -> None:
+        try:
+            self._pending_path(doc_id).unlink()
+        except (KeyError, OSError):
+            pass
 
     def all(self) -> list[dict]:
         if not self.root.exists():

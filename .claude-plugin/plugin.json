@@ -5,7 +5,8 @@
   "description": "Read PDFs and scanned pages block by block: tables as rows, formulas as LaTeX, figures and text in reading order with bounding boxes. Parsing is done by SoMark OXR.",
   "author": {
     "name": "Yaswanth Boggarapu",
-    "url": "https://github.com/Yaswanth-Boggarapu"
+    "url": "https://github.com/Yaswanth-Boggarapu",
+    "email": "poneglyph.dev@gmail.com"
   },
   "homepage": "https://github.com/Yaswanth-Boggarapu/oxr-mcp#readme",
   "repository": "https://github.com/Yaswanth-Boggarapu/oxr-mcp",

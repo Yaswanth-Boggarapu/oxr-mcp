@@ -52,4 +52,4 @@ Changes are made in this file and are visible in the repository's history. A mat
 
 ## Contact
 
-Questions or requests about this policy: email CONTACT_EMAIL or open an issue at [github.com/Yaswanth-Boggarapu/oxr-mcp/issues](https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues). Security issues: email CONTACT_EMAIL rather than opening a public issue.
+Questions or requests about this policy: email poneglyph.dev@gmail.com or open an issue at [github.com/Yaswanth-Boggarapu/oxr-mcp/issues](https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues). Security issues: email poneglyph.dev@gmail.com rather than opening a public issue.

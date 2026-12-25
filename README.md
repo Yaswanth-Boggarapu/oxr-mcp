@@ -198,7 +198,7 @@ claude plugin validate .claude-plugin/marketplace.json
 
 ## Support
 
-Email CONTACT_EMAIL, or report bugs and ask questions in [GitHub issues](https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues). Please report security issues by email, not in a public issue.
+Email poneglyph.dev@gmail.com, or report bugs and ask questions in [GitHub issues](https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues). Please report security issues by email, not in a public issue.
 
 ## Privacy Policy
 

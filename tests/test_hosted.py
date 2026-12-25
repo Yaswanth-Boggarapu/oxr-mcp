@@ -147,7 +147,7 @@ def test_hosted_server_end_to_end(start_server, oxr_url, tmp_path):
     base = start_server()
     files = oxr_url.removesuffix("/api/v1") + "/files"
     health = httpx.get(f"{base}/health").json()
-    assert health["hosted"] is True and health["version"] == "0.4.1"
+    assert health["hosted"] is True and health["version"] == "0.4.2"
 
     async def first(session):
         tools = {t.name for t in (await session.list_tools()).tools}

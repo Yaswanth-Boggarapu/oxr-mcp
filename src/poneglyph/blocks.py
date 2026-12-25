@@ -102,41 +102,44 @@ def iter_blocks(record: dict, types=None, pages=None, query: str | None = None):
             }
 
 
-# "Table 3." / "TABLE IV:" / "Tab. 2" and "Figure 4." / "Fig. 2", optionally in bold.
-TABLE_LABEL = re.compile(r"^\s*(?:\*\*)?\s*(?:table|tab\.)\s*(?:\d+|[ivxlc]+)\b", re.IGNORECASE)
+# A caption that names a table: "Table 3." / "TABLE IV:" / "Tab. 2 -" / "**Table 5.**",
+# or the label alone on its first line. "Table 13 compares..." is body text, not a caption.
+TABLE_LABEL = re.compile(
+    r"^\s*(?:\*\*)?\s*(?:table|tab\.)\s*(?:\d+|[ivxlc]+)\s*(?:\*\*)?\s*(?:[.:|\u2013\u2014-]|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
 FIGURE_LABEL = re.compile(r"^\s*(?:\*\*)?\s*(?:figure|fig\.?)\s*\d+", re.IGNORECASE)
 MAX_LABELLED_GAP = 3  # blocks between a table and a caption that names a table
 MAX_UNLABELLED_GAP = 2
 
 
-def table_captions(page_blocks: list[dict]) -> dict[int, dict]:
-    """Choose each table's caption on one page. Returns {table order: caption block}.
+def _is_table_label(text: str) -> bool:
+    match = TABLE_LABEL.match(text)
+    return bool(match) and match.start() == 0
 
-    Nearest-block matching gets real papers wrong: it hands a table the caption
-    of the figure next to it, gives two tables the same caption, and picks up
-    paragraphs the layout model labelled as captions. So, on each page:
-      * a figure's caption ("Figure 4. ...") is never used for a table;
-      * captions that name a table ("Table 3. ...") win over unlabelled ones,
-        and may be typed Text as well as Caption, since OXR sometimes types them so;
-      * once any caption on the page names a table, unlabelled ones are ignored;
-      * each caption goes to at most one table, closest pairs first, and a
-        caption above the table beats one the same distance below.
-    """
-    tables = [b for b in page_blocks if b["type"] == "Table"]
-    labelled = [b for b in page_blocks
-                if b["type"] in {"Caption", "Text"} and TABLE_LABEL.match(b["content"])]
-    unlabelled = [] if labelled else [
-        b for b in page_blocks
-        if b["type"] == "Caption" and not FIGURE_LABEL.match(b["content"])
-    ]
+
+def _caption_candidates(page_blocks: list[dict]) -> tuple[list[dict], int]:
+    """Captions that could belong to this page's tables, and how far away they may be.
+    Captions that name a table are used, typed Caption or Text, since OXR sometimes
+    types them as Text. Only when none does are other Caption blocks used, and
+    never a figure's caption."""
+    labelled = [b for b in page_blocks if b["type"] in {"Caption", "Text"} and _is_table_label(b["content"])]
+    if labelled:
+        return labelled, MAX_LABELLED_GAP
+    unlabelled = [b for b in page_blocks if b["type"] == "Caption" and not FIGURE_LABEL.match(b["content"])]
+    return unlabelled, MAX_UNLABELLED_GAP
+
+
+def _assign(tables: list[dict], captions: list[dict], limit: int, side: str) -> dict[int, dict]:
+    """Give each table at most one caption on `side` ("above" or "below" in reading
+    order), closest pairs first, each caption used once."""
     pairs = []
     for table in tables:
-        for group, limit, rank in ((labelled, MAX_LABELLED_GAP, 0), (unlabelled, MAX_UNLABELLED_GAP, 1)):
-            for caption in group:
-                gap = abs(caption["order"] - table["order"])
-                if gap <= limit:
-                    pairs.append(((rank, gap, caption["order"] > table["order"]), table["order"], caption))
-    pairs.sort(key=lambda pair: pair[0])
+        for caption in captions:
+            step = caption["order"] - table["order"]
+            if (step < 0 if side == "above" else step > 0) and abs(step) <= limit:
+                pairs.append((abs(step), table["order"], caption))
+    pairs.sort(key=lambda pair: (pair[0], pair[1]))
     chosen: dict[int, dict] = {}
     used: set[int] = set()
     for _, table_order, caption in pairs:
@@ -144,6 +147,43 @@ def table_captions(page_blocks: list[dict]) -> dict[int, dict]:
             chosen[table_order] = caption
             used.add(caption["order"])
     return chosen
+
+
+def table_captions(blocks: list[dict]) -> dict[tuple[int, int], dict]:
+    """Choose each table's caption. Takes blocks from iter_blocks for the whole
+    document and returns {(page, table order): caption block}.
+
+    A document puts its table captions consistently above its tables or below
+    them, and when tables are stacked each caption sits between two tables, so
+    matching by distance alone hands every table its neighbour's caption. So the
+    whole document is matched both ways, and the side that gives more tables a
+    caption wins (above, on a tie). Then any table still without one may take an
+    unused caption on the other side. A figure's caption is never used, and
+    each caption goes to one table.
+    """
+    by_page: dict[int, list[dict]] = {}
+    for block in blocks:
+        by_page.setdefault(block["page"], []).append(block)
+
+    def match(side: str) -> tuple[dict[tuple[int, int], dict], int]:
+        result, strict = {}, 0
+        for page, page_blocks in by_page.items():
+            tables = [b for b in page_blocks if b["type"] == "Table"]
+            if not tables:
+                continue
+            captions, limit = _caption_candidates(page_blocks)
+            chosen = _assign(tables, captions, limit, side)
+            strict += len(chosen)
+            used = {c["order"] for c in chosen.values()}
+            rest = [t for t in tables if t["order"] not in chosen]
+            unused = [c for c in captions if c["order"] not in used]
+            chosen.update(_assign(rest, unused, limit, "below" if side == "above" else "above"))
+            result.update({(page, order): caption for order, caption in chosen.items()})
+        return result, strict
+
+    above, above_count = match("above")
+    below, below_count = match("below")
+    return below if below_count > above_count else above
 
 
 def summarize(record: dict) -> dict:

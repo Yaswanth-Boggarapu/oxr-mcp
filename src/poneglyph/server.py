@@ -457,24 +457,24 @@ def get_tables(
     pages: Annotated[list[int] | None, Field(description="1-based page numbers. Omit for all pages")] = None,
     as_rows: Annotated[bool, Field(description="Also return each table as a list of rows of cell text")] = True,
 ) -> dict:
-    """Return every table with its page, nearest caption and, optionally, its cells as rows."""
+    """Return every table with its page, its caption and, optionally, its cells as rows."""
     record = _load(doc_id)
+    # Captions are matched over the whole document, so a page filter can't
+    # change which caption a table gets.
+    captions = table_captions(list(iter_blocks(record)))
     tables = []
-    for page_no in sorted({b["page"] for b in iter_blocks(record, pages=pages)}):
-        page_blocks = list(iter_blocks(record, pages=[page_no]))
-        captions = table_captions(page_blocks)
-        for block in (b for b in page_blocks if b["type"] == "Table"):
-            caption = captions.get(block["order"])
-            entry = {
-                "page": page_no,
-                "order": block["order"],
-                "caption": caption["content"] if caption else None,
-                "bbox": block["bbox"],
-                "content": block["content"],
-            }
-            if as_rows:
-                entry["rows"] = table_rows(block["content"])
-            tables.append(entry)
+    for block in iter_blocks(record, types=["Table"], pages=pages):
+        caption = captions.get((block["page"], block["order"]))
+        entry = {
+            "page": block["page"],
+            "order": block["order"],
+            "caption": caption["content"] if caption else None,
+            "bbox": block["bbox"],
+            "content": block["content"],
+        }
+        if as_rows:
+            entry["rows"] = table_rows(block["content"])
+        tables.append(entry)
     return {"count": len(tables), "tables": tables}
 
 

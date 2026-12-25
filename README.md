@@ -139,11 +139,18 @@ When run as a plugin, the three plugin settings above set `OXR_BASE_URL`, `OXR_A
 
 ## Tested against the live API
 
-Version 0.3.2, run in Claude Code on 25 December 2026 against SoMark's free OXR API with two public arXiv papers ("Attention Is All You Need" and BERT):
+Version 0.3.2, run in Claude Code on 25 December 2026 against SoMark's free OXR API, with two public arXiv papers: [Attention Is All You Need](https://arxiv.org/abs/1706.03762) (15 pages) and [BERT](https://arxiv.org/abs/1810.04805) (16 pages).
 
-![Results table: six steps, all passed. Repeat parses of both URLs return cached: true in about 3 seconds; parsing BERT fresh takes 43 seconds on the free API](docs/images/live-test-0.3.2.png)
+| Step | Tool | What it checks | Result | Time | Notes |
+|-|-|-|-|-|-|
+| 1 | `claude plugin list` | Installed version | Passed | 0.7 s | `poneglyph@poneglyph` 0.3.2, enabled |
+| 2 | `parse_document` | Attention paper, parsed in an earlier session | Passed | 5.2 s | `cached: true`, 15 pages; one download to remember the URL, no upload |
+| 3 | `parse_document` | Same URL again | Passed | 3.0 s | `cached: true`, same `doc_id`, no download |
+| 4 | `get_tables` | Tables with captions | Passed | 6.6 s | 4 tables, on pages 6, 8, 9 and 10 |
+| 5 | `parse_document` | BERT, first parse | Passed | 43.1 s | `status: done` on the first call; 16 pages, 8 tables, 4 formulas; 19.0 s of processing at SoMark |
+| 6 | `parse_document` | BERT again | Passed | 3.0 s | `cached: true`, same `doc_id`, no download |
 
-Times are measured from Claude Code and include its own overhead between calls; the purely local `get_tables` step took 6.6 seconds, so the roughly 3-second repeat parses are cache hits, not downloads.
+Times are measured from Claude Code and include its own overhead between calls. The purely local `get_tables` step took 6.6 seconds, so the roughly 3-second repeat parses are cache hits, not downloads. An earlier run of the same kind also confirmed that a 41-page PDF is refused before upload, with a message explaining the free API's 20-page limit.
 
 ## Troubleshooting
 

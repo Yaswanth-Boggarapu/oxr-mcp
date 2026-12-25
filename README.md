@@ -137,6 +137,14 @@ When run as a plugin, the three plugin settings above set `OXR_BASE_URL`, `OXR_A
 - "Find the paragraphs that mention 'data retention' and give me their page numbers."
 - "Parse ~/Downloads/thesis.pdf and give me its outline, then the methods section as Markdown."
 
+## Tested against the live API
+
+Version 0.3.2, run in Claude Code on 25 December 2026 against SoMark's free OXR API with two public arXiv papers ("Attention Is All You Need" and BERT):
+
+![Results table: six steps, all passed. Repeat parses of both URLs return cached: true in about 3 seconds; parsing BERT fresh takes 43 seconds on the free API](docs/images/live-test-0.3.2.png)
+
+Times are measured from Claude Code and include its own overhead between calls; the purely local `get_tables` step took 6.6 seconds, so the roughly 3-second repeat parses are cache hits, not downloads.
+
 ## Troubleshooting
 
 - **The plugin's server doesn't start:** check that `uv --version` works in a terminal. Claude Code starts the server with `uv`, so uv must be on your PATH.

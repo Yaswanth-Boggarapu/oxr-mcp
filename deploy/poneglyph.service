@@ -1,0 +1,30 @@
+[Unit]
+Description=Poneglyph hosted MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=poneglyph
+Group=poneglyph
+EnvironmentFile=/etc/poneglyph/poneglyph.env
+WorkingDirectory=/var/lib/poneglyph
+ExecStart=/opt/poneglyph/.venv/bin/poneglyph serve --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+
+# The server only needs to write its cache.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/poneglyph
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=600M
+
+[Install]
+WantedBy=multi-user.target

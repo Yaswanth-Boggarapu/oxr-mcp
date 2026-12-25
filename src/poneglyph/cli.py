@@ -110,25 +110,48 @@ def ask(argv: Sequence[str]) -> int:
     return 0
 
 
+USAGE = (
+    "Usage:\n  poneglyph                  run the MCP server over stdio\n"
+    '  poneglyph ask "tables on page 4"   route and run a request locally (poneglyph ask --help)\n'
+    "  poneglyph serve [--host H] [--port P]   run the hosted server over HTTP at /mcp"
+)
+
+
+def serve(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="poneglyph serve",
+        description="Run Poneglyph as a hosted MCP server over Streamable HTTP at /mcp. "
+        "It parses public URLs only and should sit behind an HTTPS reverse proxy.",
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="port to listen on (default 8000)")
+    args = parser.parse_args(list(argv))
+    import os
+
+    os.environ["PONEGLYPH_HOSTED"] = "1"  # read when the server module is imported
+    from . import server
+
+    server.serve(host=args.host, port=args.port)
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "ask":
         return ask(argv[1:])
+    if argv and argv[0] == "serve":
+        return serve(argv[1:])
     if argv and argv[0] in {"-h", "--help"}:
-        print("Usage:\n  poneglyph                  run the MCP server over stdio\n"
-              '  poneglyph ask "tables on page 4"   route and run a request locally (poneglyph ask --help)')
+        print(USAGE)
         return 0
     if argv:
         # A typo like "poneglyph aks" or an unsupported flag like --version
         # must not silently start the MCP server.
-        print(f"Unknown argument: {argv[0]!r}\n"
-              "Usage:\n  poneglyph                  run the MCP server over stdio\n"
-              '  poneglyph ask "tables on page 4"   route and run a request locally (poneglyph ask --help)',
-              file=sys.stderr)
+        print(f"Unknown argument: {argv[0]!r}\n{USAGE}", file=sys.stderr)
         return 2
-    from .server import main as serve
+    from .server import main as run_stdio
 
-    serve()
+    run_stdio()
     return 0
 
 

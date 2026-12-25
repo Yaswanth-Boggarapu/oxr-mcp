@@ -1,0 +1,44 @@
+{
+  "name": "poneglyph",
+  "displayName": "Poneglyph",
+  "version": "0.4.0",
+  "description": "Read PDFs and scanned pages from a URL block by block: tables as rows, formulas as LaTeX, figures and text in reading order with bounding boxes. Powered by SoMark OXR.",
+  "author": {
+    "name": "Yaswanth Boggarapu",
+    "url": "https://github.com/Yaswanth-Boggarapu",
+    "email": "poneglyph.dev@gmail.com"
+  },
+  "homepage": "https://github.com/Yaswanth-Boggarapu/oxr-mcp/tree/main/directory#readme",
+  "repository": "https://github.com/Yaswanth-Boggarapu/oxr-mcp",
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "keywords": [
+    "pdf",
+    "document-parsing",
+    "tables",
+    "formulas",
+    "rag",
+    "ocr"
+  ],
+  "documentationUrl": "https://github.com/Yaswanth-Boggarapu/oxr-mcp/tree/main/directory#readme",
+  "supportUrl": "https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues",
+  "privacyPolicyUrl": "https://github.com/Yaswanth-Boggarapu/oxr-mcp/blob/main/PRIVACY.md",
+  "userConfig": {
+    "somark_api_key": {
+      "type": "string",
+      "title": "SoMark API key (optional)",
+      "description": "Leave blank to use SoMark's free OXR API through the Poneglyph server: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR. Set a key starting with sk- from somark.ai to use SoMark's paid service under your own account instead (up to 200 MB and 300 pages; SoMark states it never trains on customer documents).",
+      "sensitive": true,
+      "default": ""
+    }
+  },
+  "mcpServers": {
+    "poneglyph": {
+      "type": "http",
+      "url": "https://poneglyph-dev.duckdns.org/mcp",
+      "headers": {
+        "X-SoMark-Key": "${user_config.somark_api_key}"
+      }
+    }
+  }
+}

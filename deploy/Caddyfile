@@ -1,0 +1,12 @@
+# Caddy config for the hosted Poneglyph server. setup.sh copies this to
+# /etc/caddy/Caddyfile and replaces PONEGLYPH_HOST with your domain.
+# Caddy gets and renews the HTTPS certificate by itself. It writes no access
+# log unless you add a log directive, so document URLs are never logged here.
+
+PONEGLYPH_HOST {
+	# Tool calls are small JSON messages: files arrive by URL, not upload.
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy 127.0.0.1:8000
+}

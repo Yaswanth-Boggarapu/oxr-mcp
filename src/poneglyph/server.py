@@ -1,17 +1,23 @@
 """Poneglyph: an MCP server that parses documents with SoMark OXR and lets an agent read them block by block."""
 
+import dataclasses
+import hashlib
 import logging
+import os
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlparse
 
 import httpx2 as httpx
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from . import hosted
+from .backends import SOMARK, SOMARK_API
 from .blocks import BLOCK_TYPES, iter_blocks, page_markdown, summarize, table_rows
 from .client import OXRClient, OXRError, ParseOptions
 from .config import Settings
@@ -32,17 +38,34 @@ you need (block types: {", ".join(BLOCK_TYPES)}), get_tables for tables as rows,
 and get_markdown for running text. Pages are numbered from 1.
 """
 
+HOSTED_INSTRUCTIONS = f"""\
+Parse PDFs and page images with OXR, then read them block by block.
+This is the hosted Poneglyph server: parse_document takes only public http(s) URLs,
+not files on the user's computer. For local files, the user can install the local
+Poneglyph plugin (github.com/Yaswanth-Boggarapu/oxr-mcp). The server fetches the URL
+and sends the file to SoMark's free OXR API, or to SoMark's paid API when the user
+set their own SoMark key. SoMark's free API may keep documents it selects for
+training, and this server keeps results for a limited time before deleting them.
+Before parsing anything that looks confidential, tell the user and let them decide.
+Call parse_document first; it returns a doc_id and an outline. Then use get_blocks to
+pull only the parts you need (block types: {", ".join(BLOCK_TYPES)}), get_tables for
+tables as rows, and get_markdown for running text. Pages are numbered from 1.
+"""
+
 # stdout carries the MCP protocol; keep per-request HTTP logs off stderr too
 logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 settings = Settings.from_env()
 store = DocumentStore(settings.cache_dir)
 oxr = OXRClient(settings)
-mcp = MCPServer("poneglyph", instructions=INSTRUCTIONS)
+hosted_config = hosted.HostedConfig.from_env()
+HOSTED = hosted_config.enabled
+mcp = MCPServer("poneglyph", instructions=HOSTED_INSTRUCTIONS if HOSTED else INSTRUCTIONS)
 
 # Every query tool only reads the local cache. parse_document is the one tool that
 # reaches outside: it sends the file to the OXR API (and downloads it first when
-# given a URL), then writes the result to the cache. Nothing is ever deleted.
+# given a URL), then writes the result to the cache. Run locally, nothing is ever
+# deleted; a hosted server deletes results after hosted_config.retention_hours.
 READ_CACHE = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )
@@ -55,7 +78,23 @@ def _load(doc_id: str) -> dict:
     return record
 
 
-async def _read_source(source: str) -> tuple[bytes, str]:
+async def _read_source(source: str, route: "Route | None" = None) -> tuple[bytes, str]:
+    if HOSTED:
+        backend = (route.settings if route else settings).backend
+        try:
+            data, final_url, content_type = await hosted.safe_download(
+                source, backend.max_bytes, hosted_config.allow_private_urls
+            )
+        except hosted.HostedError as error:
+            raise ToolError(str(error)) from None
+        except httpx.HTTPError as error:
+            raise ToolError(f"Could not download {source}: {error}") from None
+        name = Path(urlparse(final_url).path).name or "document.pdf"
+        if Path(name).suffix.lower() not in SUPPORTED and "pdf" in content_type:
+            name += ".pdf"
+        if Path(name).suffix.lower() not in SUPPORTED:
+            raise ToolError(f"Unsupported file type for {name}. Supported: {', '.join(sorted(SUPPORTED))}")
+        return data, name
     if _is_url(source):
         try:
             async with httpx.AsyncClient(follow_redirects=True, timeout=60) as client:
@@ -86,9 +125,9 @@ SWITCH_HINT = (
 )
 
 
-def _check_limits(data: bytes, name: str) -> None:
+def _check_limits(data: bytes, name: str, backend=None) -> None:
     """Fail fast, with a way forward, instead of letting the service reject the file."""
-    backend = settings.backend
+    backend = backend or settings.backend
     if len(data) > backend.max_bytes:
         raise ToolError(
             f"{name} is {len(data) / 2**20:.1f} MB; {backend.label} accepts at most "
@@ -105,6 +144,133 @@ def _check_limits(data: bytes, name: str) -> None:
             )
 
 
+@dataclasses.dataclass(frozen=True)
+class Route:
+    """Where one call's document goes: the settings and client to use."""
+
+    settings: Settings
+    client: OXRClient
+
+
+LOCAL_ROUTE = Route(settings, oxr)
+_key_clients: OrderedDict[str, Route] = OrderedDict()  # per SoMark key, newest last
+_limits = hosted.RateLimiter()
+_sessions = hosted.SessionDocs()
+_active = {"parses": 0}
+_last_prune = {"at": 0.0}
+
+
+def _headers(ctx: Context | None):
+    try:
+        return ctx.headers if ctx else None
+    except (AttributeError, ValueError, LookupError):
+        return None  # called outside a request, e.g. by the ask CLI
+
+
+def _route(ctx: Context | None) -> Route:
+    """Local mode always uses the configured service. On a hosted server, a user's
+    own SoMark key (X-SoMark-Key header) sends their documents to SoMark's paid
+    API under their account; without one, the server's default service is used."""
+    if not HOSTED:
+        return LOCAL_ROUTE
+    key = hosted.header(_headers(ctx), "x-somark-key")
+    if not key:
+        if not hosted_config.allow_free_api:
+            raise ToolError(
+                "This Poneglyph server needs your own SoMark API key. Get one starting with sk- at "
+                "somark.ai and set it as the plugin's SoMark API key, or install the local plugin."
+            )
+        return LOCAL_ROUTE
+    fingerprint = hashlib.sha256(key.encode()).hexdigest()
+    route = _key_clients.pop(fingerprint, None)
+    if route is None:
+        explicit_poll = bool(os.environ.get("OXR_POLL_INTERVAL", "").strip())
+        keyed = dataclasses.replace(
+            settings,
+            backend=SOMARK,
+            base_url=(os.environ.get("SOMARK_BASE_URL", "").strip() or SOMARK_API).rstrip("/"),
+            api_key=key,
+            poll_interval=settings.poll_interval if explicit_poll
+            else max(settings.poll_interval, SOMARK.min_poll_interval),
+        )
+        route = Route(keyed, OXRClient(keyed))
+    _key_clients[fingerprint] = route
+    while len(_key_clients) > 200:
+        _key_clients.popitem(last=False)
+    return route
+
+
+def _session_id(ctx: Context | None) -> str | None:
+    return hosted.header(_headers(ctx), "mcp-session-id")
+
+
+def _limit_key(route: Route, ctx: Context | None) -> tuple[str, bool]:
+    """The rate-limit key for this caller, and whether the upload uses the server's
+    own shared service (SoMark's free API) rather than the caller's SoMark key."""
+    shared = route is LOCAL_ROUTE
+    ip = hosted.client_ip(_headers(ctx))
+    return f"ip:{ip}:{'shared' if shared else 'key'}", shared
+
+
+def _before_upload(route: Route, ctx: Context | None) -> None:
+    """On a hosted server, refuse an upload that would go over a limit. Only real
+    uploads count: cache hits and resumed tasks are free."""
+    if not HOSTED:
+        return
+    key, shared = _limit_key(route, ctx)
+    per_hour = hosted_config.uploads_per_hour if shared else hosted_config.key_uploads_per_hour
+    wait = _limits.check(key, per_hour, 3600)
+    if wait is not None:
+        raise ToolError(
+            f"This server allows {per_hour} new documents per hour from one address, and that limit "
+            f"is used up. Try again in about {max(1, round(wait / 60))} minutes. Documents parsed "
+            "before are still available and don't count against it."
+        )
+    if shared:
+        wait = _limits.check("shared:day", hosted_config.free_uploads_per_day, 86400)
+        if wait is not None:
+            raise ToolError(
+                f"This server has sent its daily share of documents to {route.settings.backend.label}. Try again "
+                f"in about {max(1, round(wait / 3600))} hours, set your own SoMark API key, or install "
+                "the local plugin."
+            )
+
+
+def _count_upload(route: Route, ctx: Context | None) -> None:
+    if not HOSTED:
+        return
+    key, shared = _limit_key(route, ctx)
+    _limits.add(key)
+    if shared:
+        _limits.add("shared:day")
+
+
+def _maybe_prune() -> None:
+    """Every 10 minutes on a hosted server: delete expired results and forget
+    client addresses whose hourly window has passed."""
+    if HOSTED and time.time() - _last_prune["at"] > 600:
+        _last_prune["at"] = time.time()
+        hosted.prune(settings.cache_dir, hosted_config.retention_hours)
+        _limits.sweep()
+
+
+def _reply(record: dict, cached: bool, ctx: Context | None) -> dict:
+    reply = {**summarize(record), "status": "done", "cached": cached}
+    if HOSTED:
+        _sessions.add(_session_id(ctx), record["doc_id"])
+        reply["server_notice"] = (
+            f"The hosted Poneglyph server keeps this result for {hosted_config.retention_hours:g} "
+            "hours so you can query it, then deletes it."
+        )
+    return reply
+
+
+SOURCE_HELP = (
+    "Public http(s) URL of a PDF or page image (this hosted server cannot read local files)"
+    if HOSTED else "Local file path or http(s) URL of a PDF or page image"
+)
+
+
 @mcp.tool(
     title="Parse document",
     annotations=ToolAnnotations(
@@ -116,18 +282,27 @@ def _check_limits(data: bytes, name: str) -> None:
     ),
 )
 async def parse_document(
-    source: Annotated[str, Field(description="Local file path or http(s) URL of a PDF or page image")],
+    source: Annotated[str, Field(description=SOURCE_HELP)],
     keep_header_footer: Annotated[bool, Field(description="Keep page headers and footers")] = False,
     table_format: Annotated[Literal["html", "markdown"], Field(description="How OXR writes tables")] = "html",
     refresh: Annotated[bool, Field(description="Parse again even if a cached result exists; for a URL, download it again")] = False,
+    ctx: Context | None = None,
 ) -> dict:
     """Parse a PDF or page image and cache the result. Returns status "done" with a doc_id, page count, block counts by type, an outline of titles, and parsed_by and data_notice saying which service received the file. If the service is still working after about a minute, returns status "pending" instead: call parse_document again with the same source to keep waiting, without uploading again.
 
     This uploads the file to the parsing service the user configured. By default that is SoMark's free OXR API: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR, which it may keep longer. Before parsing a document that looks confidential, tell the user and suggest self-hosting OXR or a SoMark API key instead. Already-parsed files, and URLs parsed before, are served from the local cache without downloading or uploading again; pass refresh=true if a URL's content may have changed.
     """
     options = ParseOptions(keep_header_footer=keep_header_footer, table_format=table_format)
-    backend = settings.backend.kind
+    route = _route(ctx)
+    backend = route.settings.backend.kind
     is_url = _is_url(source)
+    if HOSTED and not is_url:
+        raise ToolError(
+            "The hosted Poneglyph server can only parse public http(s) URLs, not files on your "
+            "computer. Upload the file somewhere public first, or install the local Poneglyph "
+            "plugin from github.com/Yaswanth-Boggarapu/oxr-mcp to parse local files."
+        )
+    _maybe_prune()
 
     # A URL parsed before is answered without downloading it again, whether its
     # result is cached or its task is still pending. refresh=True re-downloads.
@@ -136,12 +311,26 @@ async def parse_document(
         doc_id, name = known["doc_id"], known["file_name"]
         record = store.get(doc_id)
         if record is not None:
-            return {**summarize(record), "status": "done", "cached": True}
-        if settings.mode == "sync" or store.get_pending(doc_id) is None:
+            return _reply(record, True, ctx)
+        if route.settings.mode == "sync" or store.get_pending(doc_id) is None:
             known = None  # nothing to resume: fall through and download
 
-    if not known:
-        data, name = await _read_source(source)
+    if HOSTED and _active["parses"] >= hosted_config.max_active_parses:
+        raise ToolError("The hosted Poneglyph server is busy with other documents. Try again in a minute or two.")
+    _active["parses"] += 1
+    try:
+        return await _parse(source, options, route, known, refresh, is_url, ctx)
+    finally:
+        _active["parses"] -= 1
+
+
+async def _parse(source, options, route: Route, known, refresh, is_url, ctx) -> dict:
+    backend = route.settings.backend.kind
+    if known:
+        # resuming a pending task: the file is already uploaded
+        doc_id, name, data = known["doc_id"], known["file_name"], None
+    else:
+        data, name = await _read_source(source, route)
         doc_id = document_id(data, options, backend)
         if is_url:
             store.remember_url(source, options, backend, doc_id, name)
@@ -150,35 +339,37 @@ async def parse_document(
         else:
             record = store.get(doc_id)
             if record is not None:
-                return {**summarize(record), "status": "done", "cached": True}
-    else:
-        data = None  # resuming a pending task: the file is already uploaded
+                return _reply(record, True, ctx)
 
     try:
-        if settings.mode == "sync":
-            _check_limits(data, name)
-            parsed = await oxr.parse(data, name, options)
+        if route.settings.mode == "sync":
+            _check_limits(data, name, route.settings.backend)
+            _before_upload(route, ctx)
+            _count_upload(route, ctx)
+            parsed = await route.client.parse(data, name, options)
         else:
-            parsed = await _submit_or_resume(doc_id, data, name, options)
+            parsed = await _submit_or_resume(doc_id, data, name, options, route, ctx)
             if parsed is None:
-                return _pending_reply(doc_id, name)
+                return _pending_reply(doc_id, name, route)
     except OXRError as error:
         store.drop_pending(doc_id)
         raise ToolError(str(error)) from None
 
     store.drop_pending(doc_id)
-    record = store.put(doc_id, source, options, parsed, settings.backend)
-    return {**summarize(record), "status": "done", "cached": False}
+    record = store.put(doc_id, source, options, parsed, route.settings.backend)
+    return _reply(record, False, ctx)
 
 
 def _is_url(source: str) -> bool:
     return urlparse(source).scheme in {"http", "https"}
 
 
-async def _submit_or_resume(doc_id: str, data: bytes | None, name: str, options: ParseOptions) -> dict | None:
+async def _submit_or_resume(doc_id: str, data: bytes | None, name: str, options: ParseOptions,
+                            route: Route = LOCAL_ROUTE, ctx: Context | None = None) -> dict | None:
     """Wait up to settings.wait on this file's task, submitting it only if it isn't
     already running. Returns the result, or None while the service is still busy.
     data may be None only when a pending task exists to resume."""
+    settings = route.settings
     pending = store.get_pending(doc_id)
     if pending and time.time() - pending["submitted_at"] > settings.timeout:
         store.drop_pending(doc_id)
@@ -189,12 +380,16 @@ async def _submit_or_resume(doc_id: str, data: bytes | None, name: str, options:
     if pending is None:
         if data is None:
             raise OXRError(f"Lost track of the task for {name}. Call parse_document again with refresh set to true.")
-        _check_limits(data, name)
-        pending = store.put_pending(doc_id, await oxr.submit(data, name, options), settings.backend.kind)
-    return await oxr.wait(pending["task_id"], settings.wait)
+        _check_limits(data, name, settings.backend)
+        _before_upload(route, ctx)
+        task_id = await route.client.submit(data, name, options)
+        _count_upload(route, ctx)
+        pending = store.put_pending(doc_id, task_id, settings.backend.kind)
+    return await route.client.wait(pending["task_id"], settings.wait)
 
 
-def _pending_reply(doc_id: str, name: str) -> dict:
+def _pending_reply(doc_id: str, name: str, route: Route = LOCAL_ROUTE) -> dict:
+    settings = route.settings
     pending = store.get_pending(doc_id) or {}
     waited = time.time() - pending.get("submitted_at", time.time())
     return {
@@ -212,8 +407,13 @@ def _pending_reply(doc_id: str, name: str) -> dict:
 
 
 @mcp.tool(title="List parsed documents", annotations=READ_CACHE.model_copy(update={"title": "List parsed documents"}))
-def list_documents() -> dict:
-    """List documents already parsed and cached, newest first."""
+def list_documents(ctx: Context | None = None) -> dict:
+    """List documents already parsed and cached, newest first. On the hosted server,
+    only documents parsed in this session are listed."""
+    records = store.all()
+    if HOSTED:
+        mine = set(_sessions.get(_session_id(ctx)))
+        records = [r for r in records if r["doc_id"] in mine]
     docs = [
         {
             "doc_id": r["doc_id"],
@@ -221,7 +421,7 @@ def list_documents() -> dict:
             "pages": len(r["pages"]),
             "parsed_at": r["parsed_at"],
         }
-        for r in store.all()
+        for r in records
     ]
     return {"count": len(docs), "documents": docs}
 
@@ -297,8 +497,39 @@ def get_markdown(
     }
 
 
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request):
+    from starlette.responses import JSONResponse
+
+    from . import __version__
+
+    return JSONResponse({"status": "ok", "name": "poneglyph", "version": __version__, "hosted": HOSTED})
+
+
 def main() -> None:
     mcp.run()
+
+
+def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Run as a hosted server over Streamable HTTP at /mcp. Meant to sit behind a
+    reverse proxy (Caddy) that terminates HTTPS and sets X-Forwarded-For."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    if not HOSTED:
+        raise RuntimeError("serve() needs PONEGLYPH_HOSTED=1, set before the server module is imported")
+    hosted.prune(settings.cache_dir, hosted_config.retention_hours)
+    _last_prune["at"] = time.time()
+    mcp.run(
+        "streamable-http",
+        host=host,
+        port=port,
+        max_request_body_size=1024 * 1024,  # tool calls are small JSON; files come by URL
+        session_idle_timeout=3600,
+        max_sessions=1000,
+        # DNS rebinding protection guards servers on localhost against web pages; this
+        # one is public behind Caddy, which only forwards requests for its own name.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
 
 
 if __name__ == "__main__":

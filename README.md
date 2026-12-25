@@ -2,7 +2,7 @@
 
 Read PDFs and scanned pages block by block in Claude. Tables come back as rows, formulas as LaTeX, and figures and text in reading order, each with its page and bounding box.
 
-Poneglyph is an MCP server and Claude plugin. It sends documents to [SoMark OXR](https://github.com/SoMarkAI/OXR), a 1.3B document parsing model (or to SoMark's paid service, or your own OXR server), caches the result on your computer, and gives Claude tools to pull out only the parts it needs: "the tables on pages 3 to 5", "every formula", "the paragraphs that mention revenue". It is named after ancient stone tablets of text that only a few can read.
+Poneglyph is an MCP server and Claude plugin. It sends documents to [SoMark OXR](https://github.com/SoMarkAI/OXR), a 1.3B document parsing model (or to SoMark's paid service, or your own OXR server), caches the result, and gives Claude tools to pull out only the parts it needs: "the tables on pages 3 to 5", "every formula", "the paragraphs that mention revenue". It is named after ancient stone tablets of text that only a few can read.
 
 Powered by [SoMark OXR](https://github.com/SoMarkAI/OXR). Poneglyph is an independent project, not an official SoMark product, and is not affiliated with or endorsed by SoMark or Anthropic. SoMark has given permission for Poneglyph to use its free OXR API as the default.
 
@@ -36,6 +36,18 @@ The plugin asks for three settings, and the defaults work with no setup. Read [C
 | SoMark API key | blank | Set an `sk-` key from [somark.ai](https://somark.ai) to use SoMark's paid service instead. |
 
 The plugin runs on your computer, so it works in Claude Code and in Cowork running on your desktop. It does not load in claude.ai chat in a web browser.
+
+## Use the hosted server instead
+
+If you only need to parse documents that are online, you can skip the install and connect to the hosted Poneglyph server. It has the same five tools, but `parse_document` takes only public http(s) URLs: a server can't read files on your computer.
+
+```bash
+claude mcp add --transport http poneglyph https://poneglyph-dev.duckdns.org/mcp
+```
+
+To use your own SoMark key with it, add `--header "X-SoMark-Key: sk-..."`. The [`directory/`](directory/) folder is the same connection packaged as a plugin, which is what Claude's plugin directory lists.
+
+The hosted server sends documents to SoMark's free OXR API unless you send a key, keeps results for 24 hours, and limits how many new documents one address can send per hour. See [directory/README.md](directory/README.md) and [PRIVACY.md](PRIVACY.md#the-hosted-plugin).
 
 ## Install as a standalone MCP server
 
@@ -201,6 +213,25 @@ See `benchmarks/RESULTS.md` for the last measured run and an honest read of
 it: on these cases the rules beat the small model, which is exactly why the
 rules are the default and Needle is opt-in.
 
+## Run your own hosted server
+
+The [`deploy/`](deploy/) folder sets up a hosted server like the one above on a small Ubuntu 24.04 VM. Oracle Cloud's Always Free AMD Micro VM is enough, because the server only fetches files and forwards them to the parsing service: it never runs the model.
+
+1. Create the VM, open TCP ports 80 and 443 in its network's security list, and point a domain at its public IP. A free [DuckDNS](https://www.duckdns.org) name works.
+2. On the VM, run:
+
+   ```bash
+   sudo git clone https://github.com/Yaswanth-Boggarapu/oxr-mcp /opt/poneglyph
+   sudo bash /opt/poneglyph/deploy/setup.sh your-name.duckdns.org
+   ```
+
+   This installs Caddy for HTTPS, opens the VM's own firewall, adds swap on small VMs, installs the pinned dependencies with uv, and runs `poneglyph serve` as a locked-down systemd service.
+3. Check `https://your-name.duckdns.org/health`. Update later with `sudo bash /opt/poneglyph/deploy/update.sh`.
+
+Settings are in `/etc/poneglyph/poneglyph.env`: the parsing service, how long results are kept, hourly and daily limits, and whether users must send their own SoMark key. Run `poneglyph serve --help` for the server's own options. Hosted mode only accepts public URLs, refuses private and internal addresses, and stops downloads at the parsing service's size limit.
+
+If you run a public server on OXR, OXR's license asks you to show "Powered by SoMark OXR" with a link to the OXR repository, and organisations above its funding or revenue threshold need a commercial license (see [License](#license)). Check with SoMark before sending other people's traffic to its free API.
+
 ## Development
 
 ```bash
@@ -221,7 +252,7 @@ Email poneglyph.dev@gmail.com, or report bugs and ask questions in [GitHub issue
 
 ## Privacy Policy
 
-Poneglyph collects nothing for its developer: there is no telemetry and no developer-run server. Documents you parse are uploaded to the parsing service you choose. By default that is SoMark's free OXR API, which deletes documents within 30 days except ones SoMark selects to train and improve OXR, which it may keep longer; for confidential documents, use your own OXR server or a SoMark API key. Parsed results are kept only in a local cache on your computer until you delete them. The full policy, covering what is collected, where it goes, third-party sharing, retention and contact, is in [PRIVACY.md](PRIVACY.md).
+The local plugin collects nothing for its developer: there is no telemetry, and parsed results are kept only in a local cache on your computer until you delete them. The hosted server receives the URLs you ask it to parse and keeps results for 24 hours, then deletes them. Either way, documents are uploaded to a parsing service: by default SoMark's free OXR API, which deletes documents within 30 days except ones SoMark selects to train and improve OXR, which it may keep longer. For confidential documents, use your own OXR server or a SoMark API key. The full policy, covering what is collected, where it goes, third-party sharing, retention and contact, is in [PRIVACY.md](PRIVACY.md).
 
 ## License
 

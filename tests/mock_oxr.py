@@ -52,7 +52,7 @@ MARKDOWN = (
 )
 
 TASKS: dict[str, dict] = {}
-CALLS = {"parse": 0, "busy": 0}
+CALLS = {"parse": 0, "busy": 0, "download": 0}
 SEEN: dict[str, int] = {}  # submissions per file name, to simulate "busy once, then OK"
 
 
@@ -146,11 +146,13 @@ async def async_check(request: Request):
 
 async def download(request: Request):
     from starlette.responses import Response
-    return Response(b"%PDF-1.7 served over http", media_type="application/pdf")
+    CALLS["download"] += 1
+    name = request.path_params.get("name", "report")
+    return Response(b"%PDF-1.7 served over http " + name.encode(), media_type="application/pdf")
 
 
 app = Starlette(routes=[
-    Route("/files/report", download, methods=["GET"]),
+    Route("/files/{name}", download, methods=["GET"]),
     Route("/api/v1/parse/sync", parse_sync, methods=["POST"]),
     Route("/api/v1/parse/async", parse_async, methods=["POST"]),
     Route("/api/v1/parse/async_check", async_check, methods=["POST"]),

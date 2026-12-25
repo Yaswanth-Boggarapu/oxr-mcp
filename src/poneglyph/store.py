@@ -85,6 +85,27 @@ class DocumentStore:
         except (KeyError, OSError):
             pass
 
+    # Which document a URL gave last time, so a repeat parse of the same URL is
+    # answered from the cache without downloading the file again. Keyed by URL,
+    # options and backend, like the documents themselves.
+    def _url_path(self, url: str, options: ParseOptions, backend: str) -> Path:
+        key = json.dumps({"url": url, "options": asdict(options), "backend": backend}, sort_keys=True)
+        return self.root / "urls" / f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
+
+    def url_entry(self, url: str, options: ParseOptions, backend: str) -> dict | None:
+        try:
+            entry = json.loads(self._url_path(url, options, backend).read_text(encoding="utf-8"))
+            self._path(entry["doc_id"])  # reject anything that isn't a valid doc_id
+            return entry
+        except (KeyError, OSError, ValueError, TypeError):
+            return None
+
+    def remember_url(self, url: str, options: ParseOptions, backend: str, doc_id: str, file_name: str) -> None:
+        path = self._url_path(url, options, backend)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"doc_id": doc_id, "file_name": file_name, "url": url,
+                                    "saved_at": time.time()}), encoding="utf-8")
+
     def all(self) -> list[dict]:
         if not self.root.exists():
             return []

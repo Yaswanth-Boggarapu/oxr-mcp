@@ -56,7 +56,7 @@ def _load(doc_id: str) -> dict:
 
 
 async def _read_source(source: str) -> tuple[bytes, str]:
-    if urlparse(source).scheme in {"http", "https"}:
+    if _is_url(source):
         try:
             async with httpx.AsyncClient(follow_redirects=True, timeout=60) as client:
                 resp = await client.get(source)
@@ -119,22 +119,40 @@ async def parse_document(
     source: Annotated[str, Field(description="Local file path or http(s) URL of a PDF or page image")],
     keep_header_footer: Annotated[bool, Field(description="Keep page headers and footers")] = False,
     table_format: Annotated[Literal["html", "markdown"], Field(description="How OXR writes tables")] = "html",
-    refresh: Annotated[bool, Field(description="Parse again even if a cached result exists")] = False,
+    refresh: Annotated[bool, Field(description="Parse again even if a cached result exists; for a URL, download it again")] = False,
 ) -> dict:
     """Parse a PDF or page image and cache the result. Returns status "done" with a doc_id, page count, block counts by type, an outline of titles, and parsed_by and data_notice saying which service received the file. If the service is still working after about a minute, returns status "pending" instead: call parse_document again with the same source to keep waiting, without uploading again.
 
-    This uploads the file to the parsing service the user configured. By default that is SoMark's free OXR API: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR, which it may keep longer. Before parsing a document that looks confidential, tell the user and suggest self-hosting OXR or a SoMark API key instead. Already-parsed files are served from the local cache without uploading again.
+    This uploads the file to the parsing service the user configured. By default that is SoMark's free OXR API: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR, which it may keep longer. Before parsing a document that looks confidential, tell the user and suggest self-hosting OXR or a SoMark API key instead. Already-parsed files, and URLs parsed before, are served from the local cache without downloading or uploading again; pass refresh=true if a URL's content may have changed.
     """
-    data, name = await _read_source(source)
     options = ParseOptions(keep_header_footer=keep_header_footer, table_format=table_format)
-    doc_id = document_id(data, options, settings.backend.kind)
+    backend = settings.backend.kind
+    is_url = _is_url(source)
 
-    if refresh:
-        store.drop_pending(doc_id)
-    else:
+    # A URL parsed before is answered without downloading it again, whether its
+    # result is cached or its task is still pending. refresh=True re-downloads.
+    known = store.url_entry(source, options, backend) if is_url and not refresh else None
+    if known:
+        doc_id, name = known["doc_id"], known["file_name"]
         record = store.get(doc_id)
         if record is not None:
             return {**summarize(record), "status": "done", "cached": True}
+        if settings.mode == "sync" or store.get_pending(doc_id) is None:
+            known = None  # nothing to resume: fall through and download
+
+    if not known:
+        data, name = await _read_source(source)
+        doc_id = document_id(data, options, backend)
+        if is_url:
+            store.remember_url(source, options, backend, doc_id, name)
+        if refresh:
+            store.drop_pending(doc_id)
+        else:
+            record = store.get(doc_id)
+            if record is not None:
+                return {**summarize(record), "status": "done", "cached": True}
+    else:
+        data = None  # resuming a pending task: the file is already uploaded
 
     try:
         if settings.mode == "sync":
@@ -153,9 +171,14 @@ async def parse_document(
     return {**summarize(record), "status": "done", "cached": False}
 
 
-async def _submit_or_resume(doc_id: str, data: bytes, name: str, options: ParseOptions) -> dict | None:
+def _is_url(source: str) -> bool:
+    return urlparse(source).scheme in {"http", "https"}
+
+
+async def _submit_or_resume(doc_id: str, data: bytes | None, name: str, options: ParseOptions) -> dict | None:
     """Wait up to settings.wait on this file's task, submitting it only if it isn't
-    already running. Returns the result, or None while the service is still busy."""
+    already running. Returns the result, or None while the service is still busy.
+    data may be None only when a pending task exists to resume."""
     pending = store.get_pending(doc_id)
     if pending and time.time() - pending["submitted_at"] > settings.timeout:
         store.drop_pending(doc_id)
@@ -164,6 +187,8 @@ async def _submit_or_resume(doc_id: str, data: bytes, name: str, options: ParseO
             "so Poneglyph gave up on that task. Try again later, or use a SoMark API key or your own OXR server."
         )
     if pending is None:
+        if data is None:
+            raise OXRError(f"Lost track of the task for {name}. Call parse_document again with refresh set to true.")
         _check_limits(data, name)
         pending = store.put_pending(doc_id, await oxr.submit(data, name, options), settings.backend.kind)
     return await oxr.wait(pending["task_id"], settings.wait)

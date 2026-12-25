@@ -205,3 +205,40 @@ def test_slow_parse_returns_pending_then_resumes_without_reuploading(make_env, t
         assert again["status"] == "done" and again["cached"] is True
 
     anyio.run(_session_run, env, body)
+
+
+def test_repeat_url_parse_skips_the_download(make_env, oxr_url):
+    url = oxr_url.replace("/api/v1", "/files/paper-for-cache")
+
+    async def body(session):
+        downloads = CALLS["download"]
+        first = _data(await session.call_tool("parse_document", {"source": url}))
+        assert first["status"] == "done" and first["cached"] is False
+        assert CALLS["download"] == downloads + 1
+
+        again = _data(await session.call_tool("parse_document", {"source": url}))
+        assert again["cached"] is True and again["doc_id"] == first["doc_id"]
+        assert CALLS["download"] == downloads + 1  # answered without fetching the URL
+
+        fresh = _data(await session.call_tool("parse_document", {"source": url, "refresh": True}))
+        assert fresh["cached"] is False and CALLS["download"] == downloads + 2  # refresh re-downloads
+
+    anyio.run(_session_run, make_env(), body)
+
+
+def test_pending_url_parse_resumes_without_downloading_again(make_env, oxr_url):
+    url = oxr_url.replace("/api/v1", "/files/slow-paper")  # "slow" makes the mock take 8 checks
+    env = {**make_env(), "OXR_WAIT": "0.1", "OXR_POLL_INTERVAL": "0.05"}
+
+    async def body(session):
+        downloads, uploads = CALLS["download"], CALLS["parse"]
+        first = _data(await session.call_tool("parse_document", {"source": url}))
+        assert first["status"] == "pending"
+        for _ in range(20):
+            reply = _data(await session.call_tool("parse_document", {"source": url}))
+            if reply["status"] == "done":
+                break
+        assert reply["status"] == "done"
+        assert CALLS["download"] == downloads + 1 and CALLS["parse"] == uploads + 1
+
+    anyio.run(_session_run, env, body)

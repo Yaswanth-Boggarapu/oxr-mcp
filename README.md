@@ -65,7 +65,7 @@ If `poneglyph` is not on Claude Desktop's PATH, use the full path that `which po
 
 | Tool | What it does | Reads or writes |
 |-|-|-|
-| `parse_document` | Parses a local file or URL with OXR. Returns a `doc_id`, page count, block counts by type and an outline of titles. Results are cached by file hash, so a second call is instant. | Sends the file to the OXR API and writes the result to the local cache |
+| `parse_document` | Parses a local file or URL with OXR. Returns a `doc_id`, page count, block counts by type and an outline of titles. Results are cached by file hash, and URLs are remembered too, so a second call is instant and doesn't download or upload anything. Pass `refresh` to re-download a URL whose content may have changed. | Sends the file to the OXR API and writes the result to the local cache |
 | `get_blocks` | Blocks in reading order, filtered by type, page and text. Each block has its page, type, content, pixel bbox and page-relative bbox. Paginated. | Read-only, local cache |
 | `get_tables` | Every table with its page, nearest caption, raw HTML or Markdown, and the cells as a grid of rows (merged cells are expanded). | Read-only, local cache |
 | `get_markdown` | Markdown for the whole document or selected pages, returned in parts for long documents. | Read-only, local cache |
@@ -93,7 +93,7 @@ The free-API limits and retention terms, and the paid service's figures, are as 
 
 - **The documents you ask it to parse** go to the service chosen above. Files over that service's size or page limit are refused on your computer, before anything is uploaded, with a message explaining your options.
 - **A URL you give `parse_document`** is downloaded from your computer, then uploaded to that service like a local file.
-- **Parsed results** stay in a local cache on your computer, so a file is never uploaded twice.
+- **Parsed results** stay in a local cache on your computer, so a file is never uploaded twice, and a URL parsed before isn't downloaded again unless you ask for a refresh.
 - **Nothing else.** There is no telemetry, and the developer runs no server.
 
 Poneglyph sends one document at a time. If the service says it is busy (HTTP 429), Poneglyph waits for the current task and retries, as SoMark asks.

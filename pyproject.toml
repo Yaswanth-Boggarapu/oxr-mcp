@@ -1,26 +1,26 @@
 [project]
-name = "oxr-mcp"
-version = "0.1.0"
-description = "MCP server that gives AI agents structured, block-level access to documents parsed by SoMark OXR"
+name = "poneglyph"
+version = "0.3.0"
+description = "MCP server and Claude plugin that lets AI agents read documents block by block: tables, formulas, figures and text with bounding boxes, parsed by SoMark OXR"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "Yaswanth Boggarapu" }]
-dependencies = ["mcp>=2.3,<3"]
+dependencies = ["mcp>=2.3,<3", "pypdf>=5,<7"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 needle = ["cactus-needle>=3.2,<4"]
 
 [project.scripts]
-oxr-mcp = "oxr_mcp.cli:main"
+poneglyph = "poneglyph.cli:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/oxr_mcp"]
+packages = ["src/poneglyph"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

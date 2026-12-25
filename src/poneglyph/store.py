@@ -11,9 +11,11 @@ from pathlib import Path
 from .client import ParseOptions
 
 
-def document_id(data: bytes, options: ParseOptions) -> str:
+def document_id(data: bytes, options: ParseOptions, backend: str = "") -> str:
+    """Same file, same options, same service -> same id. Different services can
+    return different results, so each gets its own cache entry."""
     digest = hashlib.sha256(data)
-    digest.update(json.dumps(asdict(options), sort_keys=True).encode())
+    digest.update(json.dumps({**asdict(options), "backend": backend}, sort_keys=True).encode())
     return digest.hexdigest()[:12]
 
 
@@ -36,13 +38,15 @@ class DocumentStore:
             return None
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def put(self, doc_id: str, source: str, options: ParseOptions, parsed: dict) -> dict:
+    def put(self, doc_id: str, source: str, options: ParseOptions, parsed: dict, backend=None) -> dict:
         outputs = parsed["result"]["outputs"]
         record = {
             "doc_id": doc_id,
             "file_name": parsed["result"].get("file_name") or Path(source).name,
             "source": source,
             "options": asdict(options),
+            "backend": {"kind": backend.kind, "label": backend.label, "data_notice": backend.data_notice}
+            if backend else None,
             "parsed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "metadata": parsed.get("metadata", {}),
             "markdown": outputs.get("markdown", ""),

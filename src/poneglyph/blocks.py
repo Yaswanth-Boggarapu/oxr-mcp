@@ -117,6 +117,8 @@ def summarize(record: dict) -> dict:
         "outline": outline[:50],
         "parsed_at": record["parsed_at"],
         "processing_time_ms": record["metadata"].get("processing_time_ms"),
+        "parsed_by": (record.get("backend") or {}).get("label"),
+        "data_notice": (record.get("backend") or {}).get("data_notice"),
     }
 
 

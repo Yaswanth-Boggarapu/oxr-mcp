@@ -1,4 +1,4 @@
-"""MCP server that lets an agent parse documents with OXR and query the result by block."""
+"""Poneglyph: an MCP server that parses documents with SoMark OXR and lets an agent read them block by block."""
 
 import logging
 from pathlib import Path
@@ -8,18 +8,23 @@ from urllib.parse import urlparse
 import httpx2 as httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .blocks import BLOCK_TYPES, iter_blocks, page_markdown, summarize, table_rows
 from .client import OXRClient, OXRError, ParseOptions
 from .config import Settings
+from .pages import count_pages
 from .store import DocumentStore, document_id
 
 SUPPORTED = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
-MAX_BYTES = 100 * 1024 * 1024
+MAX_BYTES = 200 * 1024 * 1024  # hard cap before any service limit
 
 INSTRUCTIONS = f"""\
 Parse PDFs and page images with OXR, then read them block by block.
+parse_document uploads the file to a parsing service, by default SoMark's free OXR
+API, which may keep documents it selects for training. Before parsing anything that
+looks confidential, tell the user where it will go and let them decide.
 Call parse_document first; it returns a doc_id and an outline. Results are cached,
 so parsing the same file again is free. Then use get_blocks to pull only the parts
 you need (block types: {", ".join(BLOCK_TYPES)}), get_tables for tables as rows,
@@ -32,7 +37,14 @@ logging.getLogger("httpx2").setLevel(logging.WARNING)
 settings = Settings.from_env()
 store = DocumentStore(settings.cache_dir)
 oxr = OXRClient(settings)
-mcp = MCPServer("oxr", instructions=INSTRUCTIONS)
+mcp = MCPServer("poneglyph", instructions=INSTRUCTIONS)
+
+# Every query tool only reads the local cache. parse_document is the one tool that
+# reaches outside: it sends the file to the OXR API (and downloads it first when
+# given a URL), then writes the result to the cache. Nothing is ever deleted.
+READ_CACHE = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
 
 
 def _load(doc_id: str) -> dict:
@@ -67,31 +79,69 @@ async def _read_source(source: str) -> tuple[bytes, str]:
     return data, name
 
 
-@mcp.tool()
+SWITCH_HINT = (
+    "Split the document, set a SoMark API key (up to 200 MB and 300 pages), "
+    "or point Poneglyph at your own OXR server."
+)
+
+
+def _check_limits(data: bytes, name: str) -> None:
+    """Fail fast, with a way forward, instead of letting the service reject the file."""
+    backend = settings.backend
+    if len(data) > backend.max_bytes:
+        raise ToolError(
+            f"{name} is {len(data) / 2**20:.1f} MB; {backend.label} accepts at most "
+            f"{backend.max_bytes // 2**20} MB per document. "
+            + (SWITCH_HINT if backend.kind == "oxr-free" else "Split it before parsing.")
+        )
+    if backend.max_pages is not None:
+        pages = count_pages(data, name)
+        if pages is not None and pages > backend.max_pages:
+            raise ToolError(
+                f"{name} has {pages} pages; {backend.label} accepts at most "
+                f"{backend.max_pages} pages per document. "
+                + (SWITCH_HINT if backend.kind == "oxr-free" else "Split it before parsing.")
+            )
+
+
+@mcp.tool(
+    title="Parse document",
+    annotations=ToolAnnotations(
+        title="Parse document",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=True,
+    ),
+)
 async def parse_document(
     source: Annotated[str, Field(description="Local file path or http(s) URL of a PDF or page image")],
     keep_header_footer: Annotated[bool, Field(description="Keep page headers and footers")] = False,
     table_format: Annotated[Literal["html", "markdown"], Field(description="How OXR writes tables")] = "html",
     refresh: Annotated[bool, Field(description="Parse again even if a cached result exists")] = False,
 ) -> dict:
-    """Parse a document with OXR. Returns a doc_id, page count, block counts by type and an outline of titles."""
+    """Parse a PDF or page image and cache the result. Returns a doc_id, page count, block counts by type, an outline of titles, and parsed_by and data_notice saying which service received the file.
+
+    This uploads the file to the parsing service the user configured. By default that is SoMark's free OXR API: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR, which it may keep longer. Before parsing a document that looks confidential, tell the user and suggest self-hosting OXR or a SoMark API key instead. Already-parsed files are served from the local cache without uploading again.
+    """
     data, name = await _read_source(source)
     options = ParseOptions(keep_header_footer=keep_header_footer, table_format=table_format)
-    doc_id = document_id(data, options)
+    doc_id = document_id(data, options, settings.backend.kind)
 
     record = None if refresh else store.get(doc_id)
     cached = record is not None
     if record is None:
+        _check_limits(data, name)
         try:
             parsed = await oxr.parse(data, name, options)
         except OXRError as error:
             raise ToolError(str(error)) from None
-        record = store.put(doc_id, source, options, parsed)
+        record = store.put(doc_id, source, options, parsed, settings.backend)
 
     return {**summarize(record), "cached": cached}
 
 
-@mcp.tool()
+@mcp.tool(title="List parsed documents", annotations=READ_CACHE.model_copy(update={"title": "List parsed documents"}))
 def list_documents() -> dict:
     """List documents already parsed and cached, newest first."""
     docs = [
@@ -106,7 +156,7 @@ def list_documents() -> dict:
     return {"count": len(docs), "documents": docs}
 
 
-@mcp.tool()
+@mcp.tool(title="Get blocks", annotations=READ_CACHE.model_copy(update={"title": "Get blocks"}))
 def get_blocks(
     doc_id: str,
     types: Annotated[list[str] | None, Field(description="Block types to keep, e.g. ['Table', 'Formula']. Omit for all")] = None,
@@ -131,7 +181,7 @@ def get_blocks(
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Get tables", annotations=READ_CACHE.model_copy(update={"title": "Get tables"}))
 def get_tables(
     doc_id: str,
     pages: Annotated[list[int] | None, Field(description="1-based page numbers. Omit for all pages")] = None,
@@ -158,7 +208,7 @@ def get_tables(
     return {"count": len(tables), "tables": tables}
 
 
-@mcp.tool()
+@mcp.tool(title="Get markdown", annotations=READ_CACHE.model_copy(update={"title": "Get markdown"}))
 def get_markdown(
     doc_id: str,
     pages: Annotated[list[int] | None, Field(description="1-based page numbers. Omit for the whole document")] = None,

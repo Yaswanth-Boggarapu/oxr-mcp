@@ -1,42 +1,45 @@
-# oxr-mcp
+# Poneglyph
 
-An MCP server that lets AI agents read documents as structured blocks instead of a wall of text.
+Read PDFs and scanned pages block by block in Claude. Tables come back as rows, formulas as LaTeX, and figures and text in reading order, each with its page and bounding box.
 
-It sends PDFs and page images to [SoMark OXR](https://github.com/SoMarkAI/OXR), a 1.3B document parsing model, and exposes the result as tools. An agent can ask for "only the tables on pages 3 to 5", "every formula", or "the blocks that mention revenue", and get back typed content in reading order with bounding boxes.
+Poneglyph is an MCP server and Claude plugin. It sends documents to [SoMark OXR](https://github.com/SoMarkAI/OXR), a 1.3B document parsing model (or to SoMark's paid service, or your own OXR server), caches the result on your computer, and gives Claude tools to pull out only the parts it needs: "the tables on pages 3 to 5", "every formula", "the paragraphs that mention revenue". It is named after ancient stone tablets of text that only a few can read.
 
-Powered by [SoMark OXR](https://github.com/SoMarkAI/OXR).
+Powered by [SoMark OXR](https://github.com/SoMarkAI/OXR). Poneglyph is an independent project, not an official SoMark product, and is not affiliated with or endorsed by SoMark or Anthropic. SoMark has given permission for Poneglyph to use its free OXR API as the default.
 
 ## Why
 
-Most agents read a PDF by extracting its text, which loses the structure: two-column pages get interleaved, tables become runs of numbers, formulas get flattened, and there is no way to point back to where an answer came from. OXR returns 13 block types (Text, Title, Table, Formula, Picture, Code Block, Caption, Footnote, Chemical Structure and more), each with a bounding box and a reading-order position. This server turns that into tools an agent can call selectively, so it pulls in only the parts of a document it needs.
+Most agents read a PDF by extracting its text, which loses the structure: two-column pages get interleaved, tables become runs of numbers, formulas get flattened, and there is no way to point back to where an answer came from. OXR returns typed blocks (Text, Title, Table, Formula, Picture, Code Block, Caption, Footnote, Chemical Structure and more), each with a bounding box and a reading-order position. Poneglyph turns that into tools Claude can call selectively, so it reads only the parts of a document it needs.
 
-## Tools
+## Install as a Claude plugin
 
-| Tool | What it does |
-|-|-|
-| `parse_document` | Parses a local file or URL. Returns a `doc_id`, page count, block counts by type and an outline of titles. Results are cached by file hash, so a second call is instant. |
-| `get_blocks` | Blocks in reading order, filtered by type, page and text. Each block has its page, type, content, pixel bbox and page-relative bbox. Paginated. |
-| `get_tables` | Every table with its page, nearest caption, raw HTML or Markdown, and the cells as a grid of rows (merged cells are expanded). |
-| `get_markdown` | Markdown for the whole document or selected pages, returned in parts for long documents. |
-| `list_documents` | Documents already parsed and cached. |
+Requires [uv](https://docs.astral.sh/uv/getting-started/installation/). uv installs the right Python and the plugin's pinned dependencies by itself the first time the plugin starts, so the first start takes a little longer.
 
-## How it works
+In Claude Code, run:
 
-```mermaid
-flowchart LR
-    A[Agent] -->|parse_document| S[oxr-mcp]
-    S -->|POST /parse/async, poll /parse/async_check| O[OXR API]
-    O -->|blocks + bbox + markdown| S
-    S --> C[(Local cache<br/>~/.cache/oxr-mcp)]
-    A -->|get_blocks / get_tables / get_markdown| S
-    S -->|reads| C
+```text
+/plugin install poneglyph --marketplace Yaswanth-Boggarapu/oxr-mcp
 ```
 
-Parsing happens once per file. Every query after that is served from the local cache, so the agent can explore a document freely without new API calls.
+On Claude Code versions before 2.1.275, add the marketplace first, then install:
 
-## Setup
+```text
+/plugin marketplace add Yaswanth-Boggarapu/oxr-mcp
+/plugin install poneglyph@poneglyph
+```
 
-Requires Python 3.10+.
+The plugin asks for three settings, and the defaults work with no setup. Read [Choosing a parsing service](#choosing-a-parsing-service) before parsing anything confidential.
+
+| Setting | Default | Meaning |
+|-|-|-|
+| OXR API URL | `https://free-oxr.somark.ai/api/v1` | Where documents are sent when no SoMark key is set. Point it at your own [self-hosted OXR](https://github.com/SoMarkAI/OXR#1-run-locally) to keep documents on your own machines. |
+| OXR API key | `dummy` | Only needed if your OXR server checks keys. |
+| SoMark API key | blank | Set an `sk-` key from [somark.ai](https://somark.ai) to use SoMark's paid service instead. |
+
+The plugin runs on your computer, so it works in Claude Code and in Cowork running on your desktop. It does not load in claude.ai chat in a web browser.
+
+## Install as a standalone MCP server
+
+For Claude Desktop or any other MCP client. Requires Python 3.12 or later.
 
 ```bash
 git clone https://github.com/Yaswanth-Boggarapu/oxr-mcp.git
@@ -44,31 +47,74 @@ cd oxr-mcp
 pip install -e .
 ```
 
-### Claude Desktop
-
 Add this to `claude_desktop_config.json` (Settings, Developer, Edit Config) and restart Claude Desktop:
 
 ```json
 {
   "mcpServers": {
-    "oxr": {
-      "command": "oxr-mcp"
+    "poneglyph": {
+      "command": "poneglyph"
     }
   }
 }
 ```
 
-If `oxr-mcp` is not on Claude Desktop's PATH, use the full path to the script, or set `"command"` to your Python executable with `"args": ["-m", "oxr_mcp"]`.
+If `poneglyph` is not on Claude Desktop's PATH, use the full path that `which poneglyph` prints.
 
-### Claude Code
+## Tools
 
-```bash
-claude mcp add oxr -- oxr-mcp
+| Tool | What it does | Reads or writes |
+|-|-|-|
+| `parse_document` | Parses a local file or URL with OXR. Returns a `doc_id`, page count, block counts by type and an outline of titles. Results are cached by file hash, so a second call is instant. | Sends the file to the OXR API and writes the result to the local cache |
+| `get_blocks` | Blocks in reading order, filtered by type, page and text. Each block has its page, type, content, pixel bbox and page-relative bbox. Paginated. | Read-only, local cache |
+| `get_tables` | Every table with its page, nearest caption, raw HTML or Markdown, and the cells as a grid of rows (merged cells are expanded). | Read-only, local cache |
+| `get_markdown` | Markdown for the whole document or selected pages, returned in parts for long documents. | Read-only, local cache |
+| `list_documents` | Documents already parsed and cached. | Read-only, local cache |
+
+Every tool declares a title and MCP annotations: the four query tools are marked read-only, and `parse_document` is marked as reaching an external service. None of them deletes anything.
+
+## Choosing a parsing service
+
+All three services speak the same API, so switching is a settings change. Every parse result says which service received the file (`parsed_by`) and what it does with it (`data_notice`).
+
+| | SoMark's free OXR API (default) | SoMark's paid service | Your own OXR server |
+|-|-|-|-|
+| How to choose it | Default settings | Set a SoMark API key | Set the OXR API URL to your server |
+| Per document | Up to 10 MB and 20 pages | Up to 200 MB and 300 pages | Whatever your server allows |
+| Your documents | Deleted within 30 days, **except ones SoMark selects to train and improve OXR**, which may be kept longer | SoMark states it never uses customer documents for training | Never leave your infrastructure |
+| Cost | Free, queued, no stability guarantee | 2,000 free pages a month, then paid ([pricing](https://somark.ai)) | Your hardware (a 24 GB NVIDIA GPU) |
+| Good for | Trying it out and public documents | Long documents, regular use, and confidential documents you're happy to send to SoMark | Confidential documents that must stay in-house |
+
+Do not send confidential documents to the free API. Poneglyph tells Claude this too: the parse tool's description asks Claude to warn you before uploading a document that looks confidential.
+
+The free-API limits and retention terms, and the paid service's figures, are as SoMark stated them in December 2026. SoMark reports that its paid service is more accurate and faster than OXR ([comparison](https://docs.somark.ai/en/documentation/somark-vs-oxr)).
+
+## What Poneglyph sends, and where
+
+- **The documents you ask it to parse** go to the service chosen above. Files over that service's size or page limit are refused on your computer, before anything is uploaded, with a message explaining your options.
+- **A URL you give `parse_document`** is downloaded from your computer, then uploaded to that service like a local file.
+- **Parsed results** stay in a local cache on your computer, so a file is never uploaded twice.
+- **Nothing else.** There is no telemetry, and the developer runs no server.
+
+Poneglyph sends one document at a time. If the service says it is busy (HTTP 429), Poneglyph waits for the current task and retries, as SoMark asks.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Claude] -->|parse_document| S[Poneglyph]
+    S -->|POST /parse/async, poll /parse/async_check| O[OXR API]
+    O -->|blocks + bbox + markdown| S
+    S --> C[(Local cache)]
+    A -->|get_blocks / get_tables / get_markdown| S
+    S -->|reads| C
 ```
+
+Parsing happens once per file. Every query after that is served from the local cache, so Claude can explore a document freely without new API calls.
 
 ## Configuration
 
-All settings are environment variables. The defaults work with no setup.
+When run as a plugin, the three plugin settings above set `OXR_BASE_URL`, `OXR_API_KEY` and `SOMARK_API_KEY`, and the cache lives in the plugin's data folder. When run on its own, everything is an environment variable:
 
 | Variable | Default | Meaning |
 |-|-|-|
@@ -77,28 +123,40 @@ All settings are environment variables. The defaults work with no setup.
 | `OXR_MODE` | `async` | `async` submits a task and polls it; `sync` waits on one request. |
 | `OXR_TIMEOUT` | `600` | Seconds to wait for one document. |
 | `OXR_POLL_INTERVAL` | `2` | Seconds between status checks in async mode. |
-| `OXR_CACHE_DIR` | `~/.cache/oxr-mcp` | Where parsed results are kept. |
-
-The free API is run by SoMark with no uptime guarantee and a shared queue, so it suits demos and personal use. For anything heavier, [self-host OXR](https://github.com/SoMarkAI/OXR#1-run-locally) (needs a 24 GB NVIDIA GPU) and point `OXR_BASE_URL` at it.
+| `OXR_CACHE_DIR` | `~/.cache/poneglyph` | Where parsed results are kept. |
+| `SOMARK_API_KEY` | unset | An `sk-` key. When set, documents go to SoMark's paid service instead of `OXR_BASE_URL`. |
+| `SOMARK_BASE_URL` | `https://somark.ai/api/v1` | SoMark's API. Use `https://somark.cn/api/v1` in mainland China. |
 
 ## Example prompts
 
 - "Parse ~/papers/attention.pdf and list every formula on pages 3 to 5."
 - "Pull all the tables from this annual report and tell me which year had the highest operating margin."
 - "Find the paragraphs that mention 'data retention' and give me their page numbers."
+- "Parse ~/Downloads/thesis.pdf and give me its outline, then the methods section as Markdown."
+
+## Troubleshooting
+
+- **The plugin's server doesn't start:** check that `uv --version` works in a terminal. Claude Code starts the server with `uv`, so uv must be on your PATH.
+- **The first parse is slow or times out:** the free API has a shared queue. Long documents can take minutes; raise `OXR_TIMEOUT` when running standalone, or self-host OXR.
+- **"... has 41 pages; SoMark's free OXR API accepts at most 20 pages":** the free API takes up to 10 MB and 20 pages per document. Split the file, set a SoMark API key, or use your own OXR server.
+- **"... is busy and kept asking us to wait":** the free API's queue is full. Try again in a few minutes.
+- **"SoMark rejected the API key" or "no pages left":** check your key and your plan's usage at somark.ai.
+- **"Could not reach ...":** the URL is wrong or the service is down. Check the settings, and try again later if you use the free API.
+- **"No parsed document with id ...":** call `parse_document` first, or use `list_documents` to see what is cached.
+- **Stale or unwanted results:** call `parse_document` with `refresh` set to true, or delete the cache folder.
 
 ## Ask from the command line (no LLM)
 
-`oxr-mcp ask` routes a plain-English request locally and runs it against the
+`poneglyph ask` routes a plain-English request locally and runs it against the
 parsed-document cache. This is a CLI command, not an MCP tool: an MCP client
 is already a large model whose job is choosing tools, so routing only earns
 its keep when there is no LLM in the loop.
 
 ```bash
-oxr-mcp ask "parse ~/papers/attention.pdf"
-oxr-mcp ask "tables on page 4"            # uses the only cached document
-oxr-mcp ask --doc-id abc123abc123 "formulas on pages 3 to 5"
-oxr-mcp ask --dry-run "headings that mention revenue"   # print the routed call only
+poneglyph ask "parse ~/papers/attention.pdf"
+poneglyph ask "tables on page 4"            # uses the only cached document
+poneglyph ask --doc-id abc123abc123 "formulas on pages 3 to 5"
+poneglyph ask --dry-run "headings that mention revenue"   # print the routed call only
 ```
 
 Routing is deterministic rules by default: they handle the common phrasings,
@@ -131,8 +189,23 @@ pip install -e '.[dev]'
 pytest
 ```
 
-The tests run every tool through a real MCP client against a mock OXR server that returns OXR's actual response format, so they need no GPU or network access.
+The tests run every tool through a real MCP client against a mock OXR server that returns OXR's actual response format, so they need no GPU or network access. Validate the plugin and marketplace with Claude Code:
+
+```bash
+claude plugin validate .
+claude plugin validate .claude-plugin/marketplace.json
+```
+
+## Support
+
+Email poneglyph.dev@gmail.com, or report bugs and ask questions in [GitHub issues](https://github.com/Yaswanth-Boggarapu/oxr-mcp/issues). Please report security issues by email, not in a public issue.
+
+## Privacy Policy
+
+Poneglyph collects nothing for its developer: there is no telemetry and no developer-run server. Documents you parse are uploaded to the parsing service you choose. By default that is SoMark's free OXR API, which deletes documents within 30 days except ones SoMark selects to train and improve OXR, which it may keep longer; for confidential documents, use your own OXR server or a SoMark API key. Parsed results are kept only in a local cache on your computer until you delete them. The full policy, covering what is collected, where it goes, third-party sharing, retention and contact, is in [PRIVACY.md](PRIVACY.md).
 
 ## License
 
-MIT for this repository's code. OXR itself is under the [OXR Open Source License](https://github.com/SoMarkAI/OXR/blob/main/LICENSE) (Apache 2.0 with additional terms): if you offer a product or service built on OXR to others, you must show "Powered by SoMark OXR" with a link to the OXR repository, and organisations above USD 2M in funding or annual revenue need a commercial license from SoMark.
+MIT for this repository's code.
+
+OXR itself is under the [OXR Open Source License](https://github.com/SoMarkAI/OXR/blob/main/LICENSE) (Apache 2.0 with additional terms). Personal use and non-commercial research are free. Organisations whose funding or annual revenue, counted together with their affiliates, exceeds USD 2M need a commercial license from SoMark for any use of OXR, including internal use. If you offer a product or service built on OXR to others without a commercial license, you must show "Powered by SoMark OXR" with a link to the OXR repository. Read the license for the exact terms. SoMark's paid service is covered by your own agreement with SoMark.

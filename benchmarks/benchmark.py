@@ -1,4 +1,4 @@
-"""Accuracy and latency benchmark for oxr tool routing.
+"""Accuracy and latency benchmark for poneglyph tool routing.
 
 Run it from the repo root, e.g.:
 
@@ -20,7 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from oxr_mcp.router import make_router
+from poneglyph.router import make_router
 
 
 def load_cases(path: str | Path) -> list[dict[str, Any]]:
@@ -135,7 +135,7 @@ def format_markdown(report: dict[str, Any]) -> str:
 def main(argv=None) -> int:
     import argparse
 
-    parser = argparse.ArgumentParser(description="Benchmark oxr tool routing accuracy and latency.")
+    parser = argparse.ArgumentParser(description="Benchmark poneglyph tool routing accuracy and latency.")
     parser.add_argument("--router", choices=["rules", "needle", "hybrid"], default="rules")
     parser.add_argument("--cases", default=str(Path(__file__).with_name("benchmark_cases.jsonl")),
                         help="Labelled cases JSONL (default: benchmark_cases.jsonl beside this file)")

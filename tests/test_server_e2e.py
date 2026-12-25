@@ -19,7 +19,7 @@ def _data(result):
 
 async def _session_run(env, body):
     params = StdioServerParameters(
-        command=sys.executable, args=["-m", "oxr_mcp"], env={**os.environ, **env}
+        command=sys.executable, args=["-m", "poneglyph"], env={**os.environ, **env}
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
@@ -130,5 +130,55 @@ def test_url_source(make_env, oxr_url):
     async def body(session):
         summary = _data(await session.call_tool("parse_document", {"source": url}))
         assert summary["pages"] == 2 and summary["file_name"] == "report.pdf"
+
+    anyio.run(_session_run, make_env(), body)
+
+
+def test_every_tool_declares_title_and_annotations(make_env):
+    """The plugin directory rejects tools without a title and a read-only or destructive hint."""
+    async def body(session):
+        tools = {t.name: t for t in (await session.list_tools()).tools}
+        for name, tool in tools.items():
+            assert tool.title, name
+            ann = tool.annotations
+            assert ann is not None and ann.title, name
+            assert ann.read_only_hint is not None or ann.destructive_hint is not None, name
+            assert ann.destructive_hint is False, name  # nothing deletes data
+        read_only = {n for n, t in tools.items() if t.annotations.read_only_hint}
+        assert read_only == {"list_documents", "get_blocks", "get_tables", "get_markdown"}
+        assert tools["parse_document"].annotations.open_world_hint is True
+
+    anyio.run(_session_run, make_env(), body)
+
+
+def test_somark_backend_and_service_errors(make_env, tmp_path):
+    def env():
+        e = make_env()
+        e["SOMARK_API_KEY"] = "sk-test"
+        e["SOMARK_BASE_URL"] = e.pop("OXR_BASE_URL")
+        return e
+
+    busy = tmp_path / "busy429.pdf"
+    quota = tmp_path / "quota.pdf"
+    for f in (busy, quota):
+        f.write_bytes(b"%PDF-1.7 mock " + f.name.encode())  # different bytes, different cache entries
+
+    async def body(session):
+        before = CALLS["busy"]
+        summary = _data(await session.call_tool("parse_document", {"source": str(busy)}))
+        assert summary["parsed_by"] == "SoMark's parsing service"
+        assert "never uses customer documents for training" in summary["data_notice"]
+        assert CALLS["busy"] == before + 1  # it was told to wait once, then succeeded
+
+        result = await session.call_tool("parse_document", {"source": str(quota)})
+        assert result.is_error and "no pages left" in result.content[0].text
+
+    anyio.run(_session_run, env(), body)
+
+
+def test_parse_tool_description_warns_before_upload(make_env):
+    async def body(session):
+        tool = {t.name: t for t in (await session.list_tools()).tools}["parse_document"]
+        assert "30 days" in tool.description and "confidential" in tool.description
 
     anyio.run(_session_run, make_env(), body)

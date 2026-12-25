@@ -1,7 +1,7 @@
 import pytest
 
 from mock_oxr import MARKDOWN, PAGES
-from oxr_mcp.blocks import (
+from poneglyph.blocks import (
     html_table_to_rows, iter_blocks, markdown_table_to_rows, page_markdown,
     resolve_types, summarize,
 )

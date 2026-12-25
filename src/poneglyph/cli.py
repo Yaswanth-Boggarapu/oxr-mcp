@@ -1,7 +1,7 @@
 """Command line entry point.
 
-``oxr-mcp`` with no arguments runs the MCP server over stdio, as before.
-``oxr-mcp ask "..."`` routes a plain-English request locally (optional
+``poneglyph`` with no arguments runs the MCP server over stdio, as before.
+``poneglyph ask "..."`` routes a plain-English request locally (optional
 Needle model, rule fallback) and runs it against the parsed-document cache,
 for use without an LLM. Routing lives here, not in an MCP tool, because an
 MCP client is already a large model whose job is choosing tools.
@@ -36,7 +36,7 @@ def _resolve_doc_id(call: ToolCall, doc_id: Optional[str]) -> Optional[str]:
         call.arguments["doc_id"] = docs[0]["doc_id"]
         return None
     if not docs:
-        return "No parsed documents in the cache yet. Parse one first, e.g. oxr-mcp ask \"parse ~/paper.pdf\""
+        return "No parsed documents in the cache yet. Parse one first, e.g. poneglyph ask \"parse ~/paper.pdf\""
     listing = ", ".join(f"{d['doc_id']} ({d.get('file_name', '?')})" for d in docs)
     return f"Several documents are cached; pass --doc-id. Cached: {listing}"
 
@@ -57,7 +57,7 @@ def _execute(call: ToolCall) -> Any:
 
 def ask(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
-        prog="oxr-mcp ask",
+        prog="poneglyph ask",
         description="Route a plain-English document request locally and run it. "
         "Routing uses deterministic rules by default; --router needle or "
         "--router hybrid uses the optional on-device Needle model instead, "
@@ -115,15 +115,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if argv and argv[0] == "ask":
         return ask(argv[1:])
     if argv and argv[0] in {"-h", "--help"}:
-        print("Usage:\n  oxr-mcp                  run the MCP server over stdio\n"
-              '  oxr-mcp ask "tables on page 4"   route and run a request locally (oxr-mcp ask --help)')
+        print("Usage:\n  poneglyph                  run the MCP server over stdio\n"
+              '  poneglyph ask "tables on page 4"   route and run a request locally (poneglyph ask --help)')
         return 0
     if argv:
-        # A typo like "oxr-mcp aks" or an unsupported flag like --version
+        # A typo like "poneglyph aks" or an unsupported flag like --version
         # must not silently start the MCP server.
         print(f"Unknown argument: {argv[0]!r}\n"
-              "Usage:\n  oxr-mcp                  run the MCP server over stdio\n"
-              '  oxr-mcp ask "tables on page 4"   route and run a request locally (oxr-mcp ask --help)',
+              "Usage:\n  poneglyph                  run the MCP server over stdio\n"
+              '  poneglyph ask "tables on page 4"   route and run a request locally (poneglyph ask --help)',
               file=sys.stderr)
         return 2
     from .server import main as serve

@@ -70,7 +70,11 @@ for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then break; fi
   sleep 1
 done
-curl -fsS http://127.0.0.1:8000/health && echo
+if ! curl -fsS http://127.0.0.1:8000/health; then
+  echo "Poneglyph did not answer within 30 seconds. Check: sudo journalctl -u poneglyph -n 50" >&2
+  exit 1
+fi
+echo
 echo
 echo "Done. Caddy may take a minute to get the certificate. Then this should print status ok:"
 echo "  curl https://$HOST/health"

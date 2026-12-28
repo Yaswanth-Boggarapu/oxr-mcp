@@ -9,8 +9,8 @@ Run as a hosted server (``poneglyph serve``), it is shared by many people, so:
   * downloads stop at the parsing service's size limit instead of 200 MB;
   * each client IP gets a limited number of uploads per hour, and uploads to
     SoMark's free API share a daily cap;
-  * a user can send their own SoMark key in the X-SoMark-Key header, and their
-    documents then go to SoMark's paid API under their own account;
+  * it never takes users' API keys: users who want SoMark's paid service run the
+    local plugin, so their key goes straight from their computer to SoMark;
   * list_documents shows only what the current session parsed;
   * cached results are deleted after PONEGLYPH_RETENTION_HOURS (default 24).
 """
@@ -55,12 +55,10 @@ def _flag(name: str, default: bool) -> bool:
 @dataclass(frozen=True)
 class HostedConfig:
     enabled: bool
-    uploads_per_hour: int  # per client IP, free API
-    key_uploads_per_hour: int  # per client IP, own SoMark key
-    free_uploads_per_day: int  # whole server, free API
+    uploads_per_hour: int  # per client IP
+    free_uploads_per_day: int  # whole server
     max_active_parses: int  # parse_document calls running at once
     retention_hours: float
-    allow_free_api: bool  # False: every user must send a SoMark key
     allow_private_urls: bool  # tests only: lets the mock server on localhost through
 
     @classmethod
@@ -68,19 +66,15 @@ class HostedConfig:
         return cls(
             enabled=_flag("PONEGLYPH_HOSTED", False),
             uploads_per_hour=_int("PONEGLYPH_UPLOADS_PER_HOUR", 10),
-            key_uploads_per_hour=_int("PONEGLYPH_KEY_UPLOADS_PER_HOUR", 60),
             free_uploads_per_day=_int("PONEGLYPH_FREE_UPLOADS_PER_DAY", 200),
             max_active_parses=_int("PONEGLYPH_MAX_ACTIVE_PARSES", 4),
             retention_hours=float(_env("PONEGLYPH_RETENTION_HOURS") or 24),
-            allow_free_api=_flag("PONEGLYPH_ALLOW_FREE_API", True),
             allow_private_urls=_flag("PONEGLYPH_ALLOW_PRIVATE_URLS", False),
         )
 
 
 def header(headers, name: str) -> str | None:
-    """A request header, ignoring blanks and unfilled plugin placeholders such as
-    ${user_config.somark_api_key}, which Claude Code may send as-is when the
-    user left the setting empty."""
+    """A request header, ignoring blanks and unfilled ${...} placeholders."""
     if not headers:
         return None
     value = (headers.get(name) or "").strip()
@@ -208,8 +202,8 @@ async def safe_download(url: str, max_bytes: int, allow_private: bool = False) -
 def _too_big(size: int, limit: int, at_least: bool = False) -> str:
     return (
         f"The file is {'over ' if at_least else ''}{size / 2**20:.1f} MB, and this service accepts at "
-        f"most {limit // 2**20} MB per document. Split it, send your own SoMark key "
-        "(up to 200 MB), or run Poneglyph locally against your own OXR server."
+        f"most {limit // 2**20} MB per document. Split it, or install the local Poneglyph "
+        "plugin and use a SoMark API key (up to 200 MB) or your own OXR server."
     )
 
 

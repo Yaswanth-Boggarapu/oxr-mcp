@@ -1,11 +1,9 @@
 """Poneglyph: an MCP server that parses documents with SoMark OXR and lets an agent read them block by block."""
 
 import dataclasses
-import hashlib
 import logging
 import os
 import time
-from collections import OrderedDict
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlparse
@@ -17,7 +15,6 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from . import hosted
-from .backends import SOMARK, SOMARK_API
 from .blocks import BLOCK_TYPES, iter_blocks, page_markdown, summarize, table_captions, table_rows
 from .client import OXRClient, OXRError, ParseOptions, SlotBusy
 from .config import Settings
@@ -43,9 +40,10 @@ Parse PDFs and page images with OXR, then read them block by block.
 This is the hosted Poneglyph server: parse_document takes only public http(s) URLs,
 not files on the user's computer. For local files, the user can install the local
 Poneglyph plugin (github.com/Yaswanth-Boggarapu/oxr-mcp). The server fetches the URL
-and sends the file to SoMark's free OXR API, or to SoMark's paid API when the user
-set their own SoMark key. SoMark's free API may keep documents it selects for
-training, and this server keeps results for a limited time before deleting them.
+and sends the file to SoMark's free OXR API. SoMark's free API may keep documents it
+selects for training, and this server keeps results for a limited time before
+deleting them. For confidential documents, larger files or SoMark's paid service,
+point the user to the local plugin.
 Before parsing anything that looks confidential, tell the user and let them decide.
 Call parse_document first; it returns a doc_id and an outline. Then use get_blocks to
 pull only the parts you need (block types: {", ".join(BLOCK_TYPES)}), get_tables for
@@ -123,6 +121,10 @@ SWITCH_HINT = (
     "Split the document, set a SoMark API key (up to 200 MB and 300 pages), "
     "or point Poneglyph at your own OXR server."
 )
+HOSTED_SWITCH_HINT = (
+    "Split the document, or install the local Poneglyph plugin "
+    "(github.com/Yaswanth-Boggarapu/oxr-mcp) and use a SoMark API key (up to 200 MB and 300 pages)."
+)
 
 
 def _check_limits(data: bytes, name: str, backend=None) -> None:
@@ -132,7 +134,7 @@ def _check_limits(data: bytes, name: str, backend=None) -> None:
         raise ToolError(
             f"{name} is {len(data) / 2**20:.1f} MB; {backend.label} accepts at most "
             f"{backend.max_bytes // 2**20} MB per document. "
-            + (SWITCH_HINT if backend.kind == "oxr-free" else "Split it before parsing.")
+            + ((HOSTED_SWITCH_HINT if HOSTED else SWITCH_HINT) if backend.kind == "oxr-free" else "Split it before parsing.")
         )
     if backend.max_pages is not None:
         pages = count_pages(data, name)
@@ -140,7 +142,7 @@ def _check_limits(data: bytes, name: str, backend=None) -> None:
             raise ToolError(
                 f"{name} has {pages} pages; {backend.label} accepts at most "
                 f"{backend.max_pages} pages per document. "
-                + (SWITCH_HINT if backend.kind == "oxr-free" else "Split it before parsing.")
+                + ((HOSTED_SWITCH_HINT if HOSTED else SWITCH_HINT) if backend.kind == "oxr-free" else "Split it before parsing.")
             )
 
 
@@ -153,9 +155,6 @@ class Route:
 
 
 LOCAL_ROUTE = Route(settings, oxr)
-_key_clients: OrderedDict[str, Route] = OrderedDict()  # per SoMark key, most recently used last
-_key_last_used: dict[str, float] = {}
-KEY_IDLE_SECONDS = 24 * 3600  # a user's key is forgotten after a day without use
 _limits = hosted.RateLimiter()
 _sessions = hosted.SessionDocs()
 _active = {"parses": 0}
@@ -170,59 +169,20 @@ def _headers(ctx: Context | None):
 
 
 def _route(ctx: Context | None) -> Route:
-    """Local mode always uses the configured service. On a hosted server, a user's
-    own SoMark key (X-SoMark-Key header) sends their documents to SoMark's paid
-    API under their account; without one, the server's default service is used."""
-    if not HOSTED:
-        return LOCAL_ROUTE
-    key = hosted.header(_headers(ctx), "x-somark-key")
-    if not key:
-        if not hosted_config.allow_free_api:
-            raise ToolError(
-                "This Poneglyph server needs your own SoMark API key. Get one starting with sk- at "
-                "somark.ai and set it as the plugin's SoMark API key, or install the local plugin."
-            )
-        return LOCAL_ROUTE
-    fingerprint = hashlib.sha256(key.encode()).hexdigest()
-    route = _key_clients.pop(fingerprint, None)
-    if route is None:
-        explicit_poll = bool(os.environ.get("OXR_POLL_INTERVAL", "").strip())
-        keyed = dataclasses.replace(
-            settings,
-            backend=SOMARK,
-            base_url=(os.environ.get("SOMARK_BASE_URL", "").strip() or SOMARK_API).rstrip("/"),
-            api_key=key,
-            poll_interval=settings.poll_interval if explicit_poll
-            else max(settings.poll_interval, SOMARK.min_poll_interval),
-        )
-        route = Route(keyed, OXRClient(keyed))
-    _key_clients[fingerprint] = route
-    _key_last_used[fingerprint] = time.time()
-    while len(_key_clients) > 200:
-        old, _ = _key_clients.popitem(last=False)
-        _key_last_used.pop(old, None)
-    return route
-
-
-def _forget_idle_keys(now: float | None = None) -> None:
-    """Drop users' SoMark keys (held only in memory) once unused for a day."""
-    now = time.time() if now is None else now
-    for fingerprint, used in list(_key_last_used.items()):
-        if now - used > KEY_IDLE_SECONDS:
-            _key_clients.pop(fingerprint, None)
-            _key_last_used.pop(fingerprint, None)
+    """Where this call's document goes. There is one route: the service in the
+    settings. The hosted server never takes users' API keys (a server that holds
+    other people's credentials for a third-party service is a risk to them, and
+    Anthropic's plugin directory refuses it); users who want SoMark's paid
+    service run the local plugin, where the key goes straight to SoMark."""
+    return LOCAL_ROUTE
 
 
 def _session_id(ctx: Context | None) -> str | None:
     return hosted.header(_headers(ctx), "mcp-session-id")
 
 
-def _limit_key(route: Route, ctx: Context | None) -> tuple[str, bool]:
-    """The rate-limit key for this caller, and whether the upload uses the server's
-    own shared service (SoMark's free API) rather than the caller's SoMark key."""
-    shared = route is LOCAL_ROUTE
-    ip = hosted.client_ip(_headers(ctx))
-    return f"ip:{ip}:{'shared' if shared else 'key'}", shared
+def _limit_key(ctx: Context | None) -> str:
+    return f"ip:{hosted.client_ip(_headers(ctx))}"
 
 
 def _before_upload(route: Route, ctx: Context | None) -> None:
@@ -230,32 +190,27 @@ def _before_upload(route: Route, ctx: Context | None) -> None:
     uploads count: cache hits and resumed tasks are free."""
     if not HOSTED:
         return
-    key, shared = _limit_key(route, ctx)
-    per_hour = hosted_config.uploads_per_hour if shared else hosted_config.key_uploads_per_hour
-    wait = _limits.check(key, per_hour, 3600)
+    per_hour = hosted_config.uploads_per_hour
+    wait = _limits.check(_limit_key(ctx), per_hour, 3600)
     if wait is not None:
         raise ToolError(
             f"This server allows {per_hour} new documents per hour from one address, and that limit "
             f"is used up. Try again in about {max(1, round(wait / 60))} minutes. Documents parsed "
             "before are still available and don't count against it."
         )
-    if shared:
-        wait = _limits.check("shared:day", hosted_config.free_uploads_per_day, 86400)
-        if wait is not None:
-            raise ToolError(
-                f"This server has sent its daily share of documents to {route.settings.backend.label}. Try again "
-                f"in about {max(1, round(wait / 3600))} hours, set your own SoMark API key, or install "
-                "the local plugin."
-            )
+    wait = _limits.check("server:day", hosted_config.free_uploads_per_day, 86400)
+    if wait is not None:
+        raise ToolError(
+            f"This server has sent its daily share of documents to {route.settings.backend.label}. Try again "
+            f"in about {max(1, round(wait / 3600))} hours, or install the local Poneglyph plugin."
+        )
 
 
 def _count_upload(route: Route, ctx: Context | None) -> None:
     if not HOSTED:
         return
-    key, shared = _limit_key(route, ctx)
-    _limits.add(key)
-    if shared:
-        _limits.add("shared:day")
+    _limits.add(_limit_key(ctx))
+    _limits.add("server:day")
 
 
 def _maybe_prune() -> None:
@@ -265,7 +220,6 @@ def _maybe_prune() -> None:
         _last_prune["at"] = time.time()
         hosted.prune(settings.cache_dir, hosted_config.retention_hours)
         _limits.sweep()
-        _forget_idle_keys()
 
 
 def _reply(record: dict, cached: bool, ctx: Context | None) -> dict:

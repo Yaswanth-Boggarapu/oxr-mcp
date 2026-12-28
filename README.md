@@ -45,9 +45,9 @@ If you only need to parse documents that are online, you can skip the install an
 claude mcp add --transport http poneglyph https://poneglyph-dev.duckdns.org/mcp
 ```
 
-To use your own SoMark key with it, add `--header "X-SoMark-Key: sk-..."`. The [`directory/`](directory/) folder is the same connection packaged as a plugin, which is what Claude's plugin directory lists.
+The [`directory/`](directory/) folder is the same connection packaged as a plugin, which is what Claude's plugin directory lists.
 
-The hosted server sends documents to SoMark's free OXR API unless you send a key, keeps results for 24 hours, and limits how many new documents one address can send per hour. See [directory/README.md](directory/README.md) and [PRIVACY.md](PRIVACY.md#the-hosted-plugin).
+The hosted server takes no API keys or other credentials. It sends documents to SoMark's free OXR API, keeps results for 24 hours, and limits how many new documents one address can send per hour. To use SoMark's paid service with your own key, use the local plugin, so the key goes straight from your computer to SoMark. See [directory/README.md](directory/README.md) and [PRIVACY.md](PRIVACY.md#the-hosted-plugin).
 
 ## Install as a standalone MCP server
 
@@ -229,7 +229,7 @@ The [`deploy/`](deploy/) folder sets up a hosted server like the one above on a 
    This installs Caddy for HTTPS, opens the VM's own firewall, adds swap on small VMs, installs the pinned dependencies with uv, and runs `poneglyph serve` as a locked-down systemd service.
 3. Check `https://your-name.duckdns.org/health`. Update later with `sudo bash /opt/poneglyph/deploy/update.sh`.
 
-Settings are in `/etc/poneglyph/poneglyph.env`: the parsing service, how long results are kept, hourly and daily limits, and whether users must send their own SoMark key. Run `poneglyph serve --help` for the server's own options. Hosted mode only accepts public URLs, refuses private and internal addresses, and stops downloads at the parsing service's size limit.
+Settings are in `/etc/poneglyph/poneglyph.env`: the parsing service, how long results are kept, and hourly and daily limits. A hosted server never accepts users' API keys. Run `poneglyph serve --help` for the server's own options. Hosted mode only accepts public URLs, refuses private and internal addresses, and stops downloads at the parsing service's size limit.
 
 If you run a public server on OXR, OXR's license asks you to show "Powered by SoMark OXR" with a link to the OXR repository, and organisations above its funding or revenue threshold need a commercial license (see [License](#license)). SoMark's free API allows one unfinished document per IP address, so a shared server parses one document at a time; Poneglyph queues the rest. Check with SoMark before sending other people's traffic to its free API.
 

@@ -22,8 +22,13 @@ class OXRError(RuntimeError):
     pass
 
 
+class SlotBusy(OXRError):
+    """Another task is still unfinished on a backend that allows only one at a time.
+    Nothing was uploaded."""
+
+
 class _Busy(Exception):
-    """The service asked us to slow down (HTTP 429, or SoMark codes 1101/1124)."""
+    """The service asked us to slow down (HTTP 429, or SoMark codes 1101/1124/1133)."""
 
     def __init__(self, retry_after: float | None):
         self.retry_after = retry_after
@@ -40,7 +45,8 @@ SOMARK_ERRORS = {
     1132: "The file is over 200 MB or 300 pages. Split it before parsing.",
     1102: "The parsing task timed out on the service. Try again, or split the document.",
 }
-BUSY_CODES = {1101, 1124}
+# 1133: SoMark's free API allows one unfinished task per IP address (email, 28 Dec 2026).
+BUSY_CODES = {1101, 1124, 1133}
 
 # SoMark's docs list lowercase statuses, but the live free API answers 'SUCCESS'.
 # Compare case-insensitively and accept common synonyms, so a wording change on
@@ -105,6 +111,10 @@ class OXRClient:
         # One upload at a time: SoMark asks free-API users to wait for the current
         # task to finish before sending another, and it keeps paid quotas predictable.
         self._one_at_a_time = anyio.Lock()
+        # Tasks submitted but not yet seen to finish, with when they were submitted.
+        # On a backend that allows one unfinished task per IP, a new upload waits
+        # for these first instead of being turned away with code 1133.
+        self._unfinished: dict[str, float] = {}
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -133,8 +143,11 @@ class OXRClient:
         if self.settings.mode == "sync":
             files = {"file": (file_name, data, "application/octet-stream")}
             try:
-                async with self._one_at_a_time, self._client() as client:
-                    body = await self._post(client, "/parse/sync", self._form(options), files, self._deadline())
+                async with self._one_at_a_time:
+                    if self.settings.backend.one_task_at_a_time:
+                        await self._wait_for_slot(self.settings.timeout)
+                    async with self._client() as client:
+                        body = await self._post(client, "/parse/sync", self._form(options), files, self._deadline())
             except httpx.RequestError as error:
                 raise self._transport_error(error) from None
             return self._result(body)
@@ -144,18 +157,55 @@ class OXRClient:
             raise OXRError(f"Task {task_id} was not finished after {self.settings.timeout:.0f}s")
         return parsed
 
-    async def submit(self, data: bytes, file_name: str, options: ParseOptions) -> str:
-        """Upload a document as an async task and return its task_id."""
+    async def submit(self, data: bytes, file_name: str, options: ParseOptions,
+                     slot_wait: float | None = None) -> str:
+        """Upload a document as an async task and return its task_id.
+
+        On a backend that allows one unfinished task at a time, this first waits up
+        to slot_wait seconds (default: the whole timeout) for earlier tasks to
+        finish, and raises SlotBusy if they haven't."""
         files = {"file": (file_name, data, "application/octet-stream")}
         try:
-            async with self._one_at_a_time, self._client() as client:
-                body = await self._post(client, "/parse/async", self._form(options), files, self._deadline())
+            async with self._one_at_a_time:
+                if self.settings.backend.one_task_at_a_time:
+                    await self._wait_for_slot(self.settings.timeout if slot_wait is None else slot_wait)
+                async with self._client() as client:
+                    body = await self._post(client, "/parse/async", self._form(options), files, self._deadline())
         except httpx.RequestError as error:
             raise self._transport_error(error) from None
         task_id = body.get("task_id")
         if not task_id:
             raise OXRError("The parsing service accepted the upload but returned no task_id")
+        self._unfinished[task_id] = time.monotonic()
         return task_id
+
+    async def _wait_for_slot(self, seconds: float) -> None:
+        """Wait until no task this client submitted is still unfinished. Checking a
+        task's status doesn't start a new task, so it is allowed meanwhile."""
+        deadline = self._deadline(seconds)
+        stale = time.monotonic() - self.settings.timeout
+        for task_id, submitted in list(self._unfinished.items()):
+            if submitted < stale:
+                self._unfinished.pop(task_id, None)  # long gone or stuck; let the service decide
+        async with self._client() as client:
+            while self._unfinished:
+                task_id = next(iter(self._unfinished))
+                check = {"task_id": task_id, "api_key": self.settings.api_key}
+                try:
+                    data = await self._post(client, "/parse/async_check", check, None, self._deadline())
+                except OXRError:
+                    self._unfinished.pop(task_id, None)  # unknown or expired task
+                    continue
+                status = _status(data)
+                if status in DONE_STATUSES or status in FAILED_STATUSES or (data.get("result") or {}).get("outputs"):
+                    self._unfinished.pop(task_id, None)
+                    continue
+                if time.monotonic() + self.settings.poll_interval > deadline:
+                    raise SlotBusy(
+                        f"{self.settings.backend.label} parses one document at a time from this "
+                        "address, and another document is still being parsed. Try again in a minute or two."
+                    )
+                await anyio.sleep(self.settings.poll_interval)
 
     async def wait(self, task_id: str, seconds: float) -> dict | None:
         """Poll a task for up to `seconds`. Returns the parsed result, or None if it
@@ -168,8 +218,10 @@ class OXRClient:
                     data = await self._post(client, "/parse/async_check", check, None, self._deadline())
                     status = _status(data)
                     if status in DONE_STATUSES or (data.get("result") or {}).get("outputs"):
+                        self._unfinished.pop(task_id, None)
                         return self._result(data)
                     if status in FAILED_STATUSES:
+                        self._unfinished.pop(task_id, None)
                         raise OXRError(f"The service could not parse the document: {data.get('error') or status}")
                     if time.monotonic() + self.settings.poll_interval > deadline:
                         return None

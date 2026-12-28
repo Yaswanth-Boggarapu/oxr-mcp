@@ -107,3 +107,61 @@ def test_wait_returns_none_while_still_running():
     s = _settings()
     client = OXRClient(Settings(**{**s.__dict__, "poll_interval": 0.01}), transport)
     assert anyio.run(client.wait, "t1", 0.05) is None
+
+
+# ---- SoMark's free API: one unfinished task per IP address (email, 28 Dec 2026)
+
+def test_code_1133_is_treated_as_busy_and_retried():
+    transport, calls = _scripted([
+        (429, {"code": 1133, "message": "Too many unfinished tasks"}, None),
+        _ok({"task_id": "t1"}),
+        _ok({"status": "success", "result": OK_RESULT}),
+    ])
+    out = _parse(OXRClient(_settings(SOMARK), transport, backoff=(0, 0)))
+    assert out["result"]["outputs"]["markdown"] == "# A"
+    assert calls.count("/api/v1/parse/async") == 2
+
+
+def test_free_api_waits_for_the_previous_task_before_uploading():
+    transport, calls = _scripted([
+        _ok({"task_id": "t1"}),                 # first upload
+        _ok({"status": "processing"}),          # second upload: t1 still running
+        _ok({"status": "SUCCESS", "result": OK_RESULT}),  # t1 finished
+        _ok({"task_id": "t2"}),                 # only now is the second file uploaded
+    ])
+    client = OXRClient(_settings(), transport, backoff=(0, 0))
+
+    async def run():
+        assert await client.submit(b"%PDF", "a.pdf", ParseOptions()) == "t1"
+        assert await client.submit(b"%PDF", "b.pdf", ParseOptions()) == "t2"
+
+    anyio.run(run)
+    assert calls == ["/api/v1/parse/async", "/api/v1/parse/async_check",
+                     "/api/v1/parse/async_check", "/api/v1/parse/async"]
+
+
+def test_free_api_gives_up_politely_when_the_previous_task_is_still_running():
+    from poneglyph.client import SlotBusy
+
+    transport, calls = _scripted([_ok({"task_id": "t1"}), _ok({"status": "processing"})])
+    client = OXRClient(_settings(), transport, backoff=(0, 0))
+
+    async def run():
+        await client.submit(b"%PDF", "a.pdf", ParseOptions())
+        with pytest.raises(SlotBusy, match="one document at a time"):
+            await client.submit(b"%PDF", "b.pdf", ParseOptions(), slot_wait=0)
+
+    anyio.run(run)
+    assert calls.count("/api/v1/parse/async") == 1  # the second file was never uploaded
+
+
+def test_paid_api_does_not_wait_for_earlier_tasks():
+    transport, calls = _scripted([_ok({"task_id": "t1"}), _ok({"task_id": "t2"})])
+    client = OXRClient(_settings(SOMARK), transport, backoff=(0, 0))
+
+    async def run():
+        await client.submit(b"%PDF", "a.pdf", ParseOptions())
+        await client.submit(b"%PDF", "b.pdf", ParseOptions())
+
+    anyio.run(run)
+    assert calls == ["/api/v1/parse/async", "/api/v1/parse/async"]

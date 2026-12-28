@@ -19,7 +19,7 @@ from pydantic import Field
 from . import hosted
 from .backends import SOMARK, SOMARK_API
 from .blocks import BLOCK_TYPES, iter_blocks, page_markdown, summarize, table_captions, table_rows
-from .client import OXRClient, OXRError, ParseOptions
+from .client import OXRClient, OXRError, ParseOptions, SlotBusy
 from .config import Settings
 from .pages import count_pages
 from .store import DocumentStore, document_id
@@ -153,7 +153,9 @@ class Route:
 
 
 LOCAL_ROUTE = Route(settings, oxr)
-_key_clients: OrderedDict[str, Route] = OrderedDict()  # per SoMark key, newest last
+_key_clients: OrderedDict[str, Route] = OrderedDict()  # per SoMark key, most recently used last
+_key_last_used: dict[str, float] = {}
+KEY_IDLE_SECONDS = 24 * 3600  # a user's key is forgotten after a day without use
 _limits = hosted.RateLimiter()
 _sessions = hosted.SessionDocs()
 _active = {"parses": 0}
@@ -195,9 +197,20 @@ def _route(ctx: Context | None) -> Route:
         )
         route = Route(keyed, OXRClient(keyed))
     _key_clients[fingerprint] = route
+    _key_last_used[fingerprint] = time.time()
     while len(_key_clients) > 200:
-        _key_clients.popitem(last=False)
+        old, _ = _key_clients.popitem(last=False)
+        _key_last_used.pop(old, None)
     return route
+
+
+def _forget_idle_keys(now: float | None = None) -> None:
+    """Drop users' SoMark keys (held only in memory) once unused for a day."""
+    now = time.time() if now is None else now
+    for fingerprint, used in list(_key_last_used.items()):
+        if now - used > KEY_IDLE_SECONDS:
+            _key_clients.pop(fingerprint, None)
+            _key_last_used.pop(fingerprint, None)
 
 
 def _session_id(ctx: Context | None) -> str | None:
@@ -252,6 +265,7 @@ def _maybe_prune() -> None:
         _last_prune["at"] = time.time()
         hosted.prune(settings.cache_dir, hosted_config.retention_hours)
         _limits.sweep()
+        _forget_idle_keys()
 
 
 def _reply(record: dict, cached: bool, ctx: Context | None) -> dict:
@@ -351,6 +365,8 @@ async def _parse(source, options, route: Route, known, refresh, is_url, ctx) -> 
             parsed = await _submit_or_resume(doc_id, data, name, options, route, ctx)
             if parsed is None:
                 return _pending_reply(doc_id, name, route)
+    except SlotBusy as error:
+        raise ToolError(str(error)) from None  # nothing was uploaded; no pending task to clear
     except OXRError as error:
         store.drop_pending(doc_id)
         raise ToolError(str(error)) from None
@@ -382,7 +398,7 @@ async def _submit_or_resume(doc_id: str, data: bytes | None, name: str, options:
             raise OXRError(f"Lost track of the task for {name}. Call parse_document again with refresh set to true.")
         _check_limits(data, name, settings.backend)
         _before_upload(route, ctx)
-        task_id = await route.client.submit(data, name, options)
+        task_id = await route.client.submit(data, name, options, slot_wait=settings.wait)
         _count_upload(route, ctx)
         pending = store.put_pending(doc_id, task_id, settings.backend.kind)
     return await route.client.wait(pending["task_id"], settings.wait)

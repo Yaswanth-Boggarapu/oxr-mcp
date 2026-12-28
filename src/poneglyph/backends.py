@@ -7,8 +7,8 @@ the key, the limits and the data notice differ:
   somark       SoMark's paid parsing service. Needs an sk- key. 200 MB, 300 pages.
   self-hosted  Your own OXR server. Limits are whatever your server allows.
 
-The limits and retention terms below come from SoMark (email to the developer,
-24 Dec 2026, and docs.somark.ai). Update them here if SoMark changes them.
+The limits and retention terms below come from SoMark (emails to the developer,
+24 and 28 Dec 2026, and docs.somark.ai). Update them here if SoMark changes them.
 """
 
 from dataclasses import dataclass
@@ -29,6 +29,8 @@ class Backend:
     max_pages: int | None
     data_notice: str
     min_poll_interval: float = 0.0
+    # SoMark's free API allows one unfinished task per IP address (code 1133 otherwise).
+    one_task_at_a_time: bool = False
 
 
 OXR_FREE = Backend(
@@ -39,8 +41,10 @@ OXR_FREE = Backend(
     data_notice=(
         "This document was sent to SoMark's free OXR API. SoMark deletes documents "
         "within 30 days, except ones it selects to train and improve OXR, which it may "
-        "keep longer. For confidential documents, self-host OXR or use a SoMark API key."
+        "keep longer. For confidential documents, self-host OXR or use a SoMark API key. "
+        "SoMark does not guarantee the free API's stability or speed."
     ),
+    one_task_at_a_time=True,
 )
 
 SOMARK = Backend(

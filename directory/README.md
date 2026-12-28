@@ -34,7 +34,7 @@ The hosted server parses **public http(s) URLs** of PDFs and page images (PNG, J
 
 | Setting | Default | What it does |
 |---|---|---|
-| SoMark API key | blank | Blank: documents go to SoMark's free OXR API. A key starting with `sk-` from [somark.ai](https://somark.ai): documents go to SoMark's paid service under your own account |
+| SoMark API key | blank | Blank: documents go to SoMark's free OXR API, for getting started. A key starting with `sk-` from [somark.ai](https://somark.ai): documents go to SoMark's paid service under your own account, for regular or larger documents |
 
 ## Where your documents go
 
@@ -48,7 +48,13 @@ Don't parse confidential documents through the free API. For those, use your own
 
 ## Limits
 
-To keep the shared free API usable for everyone, the server limits how many new documents one address can send per hour, and how many it sends to the free API per day. Documents you already parsed don't count. Your own SoMark key gets a higher hourly limit.
+SoMark's free API is free and queued, and SoMark doesn't guarantee its stability or speed. It parses one document at a time from the Poneglyph server, so at busy times you may be asked to try again in a minute or two. For dependable, faster parsing, set your own SoMark key.
+
+To keep the shared free API usable for everyone, the server also limits how many new documents one address can send per hour, and how many it sends to the free API per day. Documents you already parsed don't count. Your own SoMark key gets a higher hourly limit.
+
+## Your SoMark key
+
+If you set a SoMark key, Claude Code stores it as a sensitive setting and sends it to the Poneglyph server over HTTPS with each request. The server uses it only to sign your requests to SoMark. It never writes the key to disk or to any log, keeps it only in memory, and forgets it after a day without use or when the server restarts. You can revoke the key at any time from your SoMark account.
 
 ## Support and privacy
 

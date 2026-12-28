@@ -1,7 +1,7 @@
 {
   "name": "poneglyph",
   "displayName": "Poneglyph",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Read PDFs and scanned pages from a URL block by block: tables as rows, formulas as LaTeX, figures and text in reading order with bounding boxes. Powered by SoMark OXR.",
   "author": {
     "name": "Yaswanth Boggarapu",
@@ -27,7 +27,7 @@
     "somark_api_key": {
       "type": "string",
       "title": "SoMark API key (optional)",
-      "description": "Leave blank to use SoMark's free OXR API through the Poneglyph server: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR. Set a key starting with sk- from somark.ai to use SoMark's paid service under your own account instead (up to 200 MB and 300 pages; SoMark states it never trains on customer documents).",
+      "description": "Leave blank to use SoMark's free OXR API through the Poneglyph server: up to 10 MB and 20 pages per document, one document at a time, with no guarantee of stability or speed. SoMark deletes free-API documents within 30 days except ones it selects to train OXR. Set a key starting with sk- from somark.ai to use SoMark's paid service under your own account instead (up to 200 MB and 300 pages; SoMark states it never trains on customer documents).",
       "sensitive": true,
       "default": ""
     }

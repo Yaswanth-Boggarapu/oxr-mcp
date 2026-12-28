@@ -94,7 +94,7 @@ All three services speak the same API, so switching is a settings change. Every 
 | How to choose it | Default settings | Set a SoMark API key | Set the OXR API URL to your server |
 | Per document | Up to 10 MB and 20 pages | Up to 200 MB and 300 pages | Whatever your server allows |
 | Your documents | Deleted within 30 days, **except ones SoMark selects to train and improve OXR**, which may be kept longer | SoMark states it never uses customer documents for training | Never leave your infrastructure |
-| Cost | Free, queued, no stability guarantee | 2,000 free pages a month, then paid ([pricing](https://somark.ai)) | Your hardware (a 24 GB NVIDIA GPU) |
+| Cost | Free and queued. SoMark doesn't guarantee its stability or speed, and it parses one document at a time per IP address | 2,000 free pages a month, then paid ([pricing](https://somark.ai)) | Your hardware (a 24 GB NVIDIA GPU) |
 | Good for | Trying it out and public documents | Long documents, regular use, and confidential documents you're happy to send to SoMark | Confidential documents that must stay in-house |
 
 Do not send confidential documents to the free API. Poneglyph tells Claude this too: the parse tool's description asks Claude to warn you before uploading a document that looks confidential.
@@ -171,6 +171,7 @@ Times are measured from Claude Code and include its own overhead between calls. 
 - **"did not finish ... so Poneglyph gave up on that task":** the free API kept it queued for over 10 minutes. Try again later, use a SoMark API key, or raise `OXR_TIMEOUT` when running standalone.
 - **"... has 41 pages; SoMark's free OXR API accepts at most 20 pages":** the free API takes up to 10 MB and 20 pages per document. Split the file, set a SoMark API key, or use your own OXR server.
 - **"... is busy and kept asking us to wait":** the free API's queue is full. Try again in a few minutes.
+- **"... parses one document at a time from this address":** the free API allows one unfinished document per IP address, and an earlier one is still being parsed. Poneglyph waits for it before uploading the next, and gives up with this message if it takes too long. Try again in a minute or two.
 - **"SoMark rejected the API key" or "no pages left":** check your key and your plan's usage at somark.ai.
 - **"Could not reach ...":** the URL is wrong or the service is down. Check the settings, and try again later if you use the free API.
 - **"No parsed document with id ...":** call `parse_document` first, or use `list_documents` to see what is cached.
@@ -230,7 +231,7 @@ The [`deploy/`](deploy/) folder sets up a hosted server like the one above on a 
 
 Settings are in `/etc/poneglyph/poneglyph.env`: the parsing service, how long results are kept, hourly and daily limits, and whether users must send their own SoMark key. Run `poneglyph serve --help` for the server's own options. Hosted mode only accepts public URLs, refuses private and internal addresses, and stops downloads at the parsing service's size limit.
 
-If you run a public server on OXR, OXR's license asks you to show "Powered by SoMark OXR" with a link to the OXR repository, and organisations above its funding or revenue threshold need a commercial license (see [License](#license)). Check with SoMark before sending other people's traffic to its free API.
+If you run a public server on OXR, OXR's license asks you to show "Powered by SoMark OXR" with a link to the OXR repository, and organisations above its funding or revenue threshold need a commercial license (see [License](#license)). SoMark's free API allows one unfinished document per IP address, so a shared server parses one document at a time; Poneglyph queues the rest. Check with SoMark before sending other people's traffic to its free API.
 
 ## Development
 

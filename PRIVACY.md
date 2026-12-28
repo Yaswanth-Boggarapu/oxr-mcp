@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: 25 December 2026
+Last updated: 28 December 2026
 
 This policy covers Poneglyph, the open-source MCP server and Claude plugins in this repository ("Poneglyph"). It is written by the developer, Yaswanth Boggarapu, who maintains it. Poneglyph is an independent project and is not an official SoMark product.
 
@@ -24,7 +24,7 @@ Poneglyph comes in two forms, and they handle data differently:
 | A SoMark API key is set | SoMark's paid parsing service, `somark.ai`, under your own SoMark account | Governed by your agreement with SoMark. SoMark states that it never uses customer documents for training. |
 | Local plugin only: the OXR API URL points to your own server | Your self-hosted OXR server | Nothing leaves your infrastructure. |
 
-The free API's retention and training terms are as SoMark stated them to the developer in December 2026, and SoMark has agreed that they may be published here. SoMark describes the training use in its [OXR FAQ](https://github.com/SoMarkAI/OXR/blob/main/docs/FAQ.md). SoMark controls its own services, and its terms can change; check [somark.ai](https://somark.ai) or contact official@somark.ai for the current terms. The developer cannot see, retrieve or delete anything held by SoMark.
+The free API's retention and training terms are as SoMark stated them to the developer in December 2026, and SoMark has agreed that they may be published here. SoMark makes no commitment about the free API's stability or speed. SoMark describes the training use in its [OXR FAQ](https://github.com/SoMarkAI/OXR/blob/main/docs/FAQ.md). SoMark controls its own services, and its terms can change; check [somark.ai](https://somark.ai) or contact official@somark.ai for the current terms. The developer cannot see, retrieve or delete anything held by SoMark.
 
 Every parse result tells Claude which service received the file and what that service does with it, and Poneglyph's instructions tell Claude to warn you before parsing a document that looks confidential.
 
@@ -48,9 +48,20 @@ The hosted server runs on an Oracle Cloud virtual machine in Frankfurt, Germany,
 | The web address (URL) you ask it to parse | Downloads the file from that address. It refuses addresses on private or internal networks. | Stored with the result, deleted after 24 hours |
 | The downloaded file | Sent to the parsing service chosen above, then discarded | Held in memory only while it is being uploaded |
 | Parsed results: text, tables, formulas, figure references and page layout | Stored so Claude can query them with `get_blocks`, `get_tables` and `get_markdown` | Deleted after 24 hours |
-| Your SoMark API key, if you set one | Claude Code sends it in a request header. The server uses it only to call SoMark's paid API on your behalf. | Held in the server's memory, never written to disk. Gone when the server restarts. |
+| Your SoMark API key, if you set one | Claude Code sends it over HTTPS in a request header. The server uses it only to call SoMark's paid API on your behalf. | Held in the server's memory, never written to disk or logs. Forgotten after a day without use, or when the server restarts. |
 | Your IP address | Used to count how many documents one address sends per hour | Held in memory for about an hour after your last upload, never written to disk |
 | Which session parsed which document | Used so `list_documents` shows you only your own documents | Held in memory while the session is active |
+
+### Your SoMark key
+
+SoMark uses API keys only to authenticate requests; keeping your key safe on the Poneglyph side is the developer's commitment to you:
+
+- The key travels only over HTTPS, from Claude Code to the server and from the server to SoMark.
+- The server uses it for nothing except your own requests to SoMark's paid API.
+- It is never written to disk, to the cache or to any log, and never appears in error messages.
+- It is kept in memory only, and forgotten after a day without use or when the server restarts.
+
+If you think your key was exposed, revoke it in your SoMark account and create a new one.
 
 Results on the server are stored by a hash of the file's contents. Someone else who parses the same public file gets the same cached result, and a result can be read by anyone who has its `doc_id`, which can only be worked out from the file itself. `list_documents` never shows anyone else's documents.
 

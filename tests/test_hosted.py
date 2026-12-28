@@ -147,7 +147,7 @@ def test_hosted_server_end_to_end(start_server, oxr_url, tmp_path):
     base = start_server()
     files = oxr_url.removesuffix("/api/v1") + "/files"
     health = httpx.get(f"{base}/health").json()
-    assert health["hosted"] is True and health["version"] == "0.4.3"
+    assert health["hosted"] is True and health["version"] == "0.4.4"
 
     async def first(session):
         tools = {t.name for t in (await session.list_tools()).tools}
@@ -186,27 +186,13 @@ def test_hosted_server_end_to_end(start_server, oxr_url, tmp_path):
 
     anyio.run(lambda: _session(base, other_person, **{"X-Forwarded-For": "5.6.7.8"}))
 
-    async def with_key(session):
-        done = _data(await session.call_tool("parse_document", {"source": f"{files}/hosted-d.pdf"}))
-        assert done["parsed_by"] == "SoMark's parsing service"
-        assert "never uses customer documents for training" in done["data_notice"]
+    async def sends_a_key_anyway(session):
+        # The hosted server takes no credentials: a key in a header is ignored, the
+        # document goes to the server's own service, and the sender's hourly limit
+        # (2 in this test, already used by 1.2.3.4) still applies.
+        assert "per hour" in _error(
+            await session.call_tool("parse_document", {"source": f"{files}/hosted-d.pdf"}))
+        cached = _data(await session.call_tool("parse_document", {"source": f"{files}/hosted-a.pdf"}))
+        assert cached["parsed_by"] == "your OXR server" and cached["cached"] is True
 
-    anyio.run(lambda: _session(base, with_key, **{"X-Forwarded-For": "1.2.3.4", "X-SoMark-Key": "sk-test"}))
-
-    async def unfilled_placeholder(session):
-        done = _data(await session.call_tool("parse_document", {"source": f"{files}/hosted-a.pdf"}))
-        assert done["parsed_by"] == "your OXR server"  # the server's own service, not the paid API
-
-    anyio.run(lambda: _session(base, unfilled_placeholder,
-                               **{"X-SoMark-Key": "${user_config.somark_api_key}"}))
-
-
-def test_hosted_server_can_require_a_key(start_server, oxr_url):
-    base = start_server(PONEGLYPH_ALLOW_FREE_API="0")
-    files = oxr_url.removesuffix("/api/v1") + "/files"
-
-    async def body(session):
-        assert "needs your own SoMark API key" in _error(
-            await session.call_tool("parse_document", {"source": f"{files}/keyonly.pdf"}))
-
-    anyio.run(lambda: _session(base, body))
+    anyio.run(lambda: _session(base, sends_a_key_anyway, **{"X-Forwarded-For": "1.2.3.4", "X-SoMark-Key": "sk-test"}))

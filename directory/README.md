@@ -32,29 +32,29 @@ The hosted server parses **public http(s) URLs** of PDFs and page images (PNG, J
 
 ## Settings
 
-| Setting | Default | What it does |
-|---|---|---|
-| SoMark API key | blank | Blank: documents go to SoMark's free OXR API, for getting started. A key starting with `sk-` from [somark.ai](https://somark.ai): documents go to SoMark's paid service under your own account, for regular or larger documents |
+None. The hosted plugin asks for no keys or passwords and sends no credentials anywhere.
 
 ## Where your documents go
 
 1. The Poneglyph server downloads the URL you give it.
-2. It sends the file to SoMark for parsing:
-   - **Without a key:** SoMark's free OXR API, up to 10 MB and 20 pages per document. SoMark deletes documents within 30 days, except ones it selects to train and improve OXR, which it may keep longer.
-   - **With your SoMark key:** SoMark's paid service, up to 200 MB and 300 pages. SoMark states it never uses customer documents for training.
+2. It sends the file to SoMark's free OXR API for parsing, up to 10 MB and 20 pages per document. SoMark deletes documents within 30 days, except ones it selects to train and improve OXR, which it may keep longer.
 3. The server keeps the result for 24 hours so Claude can query it, then deletes it.
 
-Don't parse confidential documents through the free API. For those, use your own SoMark key, or run the local plugin against your own OXR server.
+Don't parse confidential documents through the free API.
 
 ## Limits
 
-SoMark's free API is free and queued, and SoMark doesn't guarantee its stability or speed. It parses one document at a time from the Poneglyph server, so at busy times you may be asked to try again in a minute or two. For dependable, faster parsing, set your own SoMark key.
+SoMark's free API is free and queued, and SoMark doesn't guarantee its stability or speed. It parses one document at a time from the Poneglyph server, so at busy times you may be asked to try again in a minute or two.
 
-To keep the shared free API usable for everyone, the server also limits how many new documents one address can send per hour, and how many it sends to the free API per day. Documents you already parsed don't count. Your own SoMark key gets a higher hourly limit.
+To keep the shared free API usable for everyone, the server also limits how many new documents one address can send per hour, and how many it sends per day in total. Documents you already parsed don't count.
 
-## Your SoMark key
+## Need more?
 
-If you set a SoMark key, Claude Code stores it as a sensitive setting and sends it to the Poneglyph server over HTTPS with each request. The server uses it only to sign your requests to SoMark. It never writes the key to disk or to any log, keeps it only in memory, and forgets it after a day without use or when the server restarts. You can revoke the key at any time from your SoMark account.
+The [local Poneglyph plugin](https://github.com/Yaswanth-Boggarapu/oxr-mcp#install-as-a-claude-code-plugin) runs on your own computer and can:
+
+- parse files on your computer, not just URLs;
+- use SoMark's paid service with your own SoMark key, for documents up to 200 MB and 300 pages, which SoMark states it never uses for training. Your key goes straight from your computer to SoMark;
+- use your own self-hosted OXR server, so documents never leave your infrastructure.
 
 ## Support and privacy
 

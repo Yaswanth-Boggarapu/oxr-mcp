@@ -24,30 +24,28 @@ from .store import DocumentStore, document_id
 SUPPORTED = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 MAX_BYTES = 200 * 1024 * 1024  # hard cap before any service limit
 
+# Server instructions describe the tools and where documents go, and give the model
+# no directions (Anthropic's MCP directory guidelines).
 INSTRUCTIONS = f"""\
-Parse PDFs and page images with OXR, then read them block by block.
-parse_document uploads the file to a parsing service, by default SoMark's free OXR
-API, which may keep documents it selects for training. Before parsing anything that
-looks confidential, tell the user where it will go and let them decide.
-Call parse_document first; it returns a doc_id and an outline. Results are cached,
-so parsing the same file again is free. Then use get_blocks to pull only the parts
-you need (block types: {", ".join(BLOCK_TYPES)}), get_tables for tables as rows,
-and get_markdown for running text. Pages are numbered from 1.
+Poneglyph parses PDFs and page images with OXR and serves the result block by block.
+parse_document uploads a file to a parsing service, by default SoMark's free OXR API,
+which may keep documents it selects for training. It returns a doc_id and an outline,
+and the result is cached, so parsing the same file again uploads nothing.
+get_blocks returns blocks filtered by type, page or text (block types:
+{", ".join(BLOCK_TYPES)}), get_tables returns tables as rows, and get_markdown
+returns running text. Pages are numbered from 1.
 """
 
 HOSTED_INSTRUCTIONS = f"""\
-Parse PDFs and page images with OXR, then read them block by block.
-This is the hosted Poneglyph server: parse_document takes only public http(s) URLs,
-not files on the user's computer. For local files, the user can install the local
-Poneglyph plugin (github.com/Yaswanth-Boggarapu/oxr-mcp). The server fetches the URL
-and sends the file to SoMark's free OXR API. SoMark's free API may keep documents it
-selects for training, and this server keeps results for a limited time before
-deleting them. For confidential documents, larger files or SoMark's paid service,
-point the user to the local plugin.
-Before parsing anything that looks confidential, tell the user and let them decide.
-Call parse_document first; it returns a doc_id and an outline. Then use get_blocks to
-pull only the parts you need (block types: {", ".join(BLOCK_TYPES)}), get_tables for
-tables as rows, and get_markdown for running text. Pages are numbered from 1.
+Poneglyph parses PDFs and page images with OXR and serves the result block by block.
+This hosted server parses public http(s) URLs only, not files on the user's computer.
+It downloads the URL and sends the file to SoMark's free OXR API, which may keep
+documents it selects for training, and it keeps results for a limited time before
+deleting them. A local version of Poneglyph, at github.com/Yaswanth-Boggarapu/oxr-mcp,
+parses local files and supports SoMark's paid service and self-hosted OXR.
+parse_document returns a doc_id and an outline. get_blocks returns blocks filtered by
+type, page or text (block types: {", ".join(BLOCK_TYPES)}), get_tables returns
+tables as rows, and get_markdown returns running text. Pages are numbered from 1.
 """
 
 # stdout carries the MCP protocol; keep per-request HTTP logs off stderr too

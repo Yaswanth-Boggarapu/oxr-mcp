@@ -5,6 +5,8 @@ import os
 import sys
 
 import anyio
+
+from poneglyph import server
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -183,11 +185,14 @@ def test_tool_descriptions_state_data_terms_without_instructing_the_model(make_e
         tools = {t.name: t for t in (await session.list_tools()).tools}
         parse = tools["parse_document"].description
         assert "30 days" in parse and "train OXR" in parse
-        for tool in tools.values():
-            text = tool.description.lower()
+        texts = [(name, tool.description) for name, tool in tools.items()]
+        texts.append(("instructions", server.INSTRUCTIONS))
+        texts.append(("hosted instructions", server.HOSTED_INSTRUCTIONS))
+        for name, description in texts:
+            text = description.lower()
             for phrase in ("tell the user", "you should", "you must", "call parse_document",
                            "use get_", "suggest", "ask the user", "before parsing"):
-                assert phrase not in text, (tool.name, phrase)
+                assert phrase not in text, (name, phrase)
 
     anyio.run(_session_run, make_env(), body)
 

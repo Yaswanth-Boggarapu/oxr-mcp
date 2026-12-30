@@ -239,8 +239,45 @@ SOURCE_HELP = (
 )
 
 
+_FREE_API_TERMS = (
+    "SoMark's free OXR API accepts up to 10 MB and 20 pages per document, and deletes documents "
+    "within 30 days except ones it selects to train OXR, which it may keep longer."
+)
+# Tool descriptions state what the tool does and where data goes, and nothing about
+# how the model should behave (Anthropic's MCP directory guidelines).
+if HOSTED:
+    PARSE_DESCRIPTION = (
+        "Parses a PDF or page image published at a public http(s) URL. Local file paths are not "
+        "supported. Returns status \"done\" with a doc_id, page count, block counts by type, an "
+        "outline of titles, and parsed_by and data_notice, which name the service that received "
+        "the file and its data terms. If parsing is still running after about a minute, it returns "
+        "status \"pending\"; a later call with the same source resumes that task without uploading "
+        "the file again.\n\n"
+        "The server downloads the URL and uploads the file to SoMark's free OXR API. "
+        + _FREE_API_TERMS
+        + f" The server keeps parse results for {hosted_config.retention_hours:g} hours, then deletes "
+        "them. URLs parsed before are served from that cache without uploading again; "
+        "refresh=true downloads and parses again."
+    )
+else:
+    PARSE_DESCRIPTION = (
+        "Parses a PDF or page image from a local file path or an http(s) URL and caches the result. "
+        "Returns status \"done\" with a doc_id, page count, block counts by type, an outline of "
+        "titles, and parsed_by and data_notice, which name the service that received the file and "
+        "its data terms. If parsing is still running after about a minute, it returns status "
+        "\"pending\"; a later call with the same source resumes that task without uploading the "
+        "file again.\n\n"
+        "The file is uploaded to the configured parsing service: by default SoMark's free OXR API, "
+        "or SoMark's paid service when a SoMark API key is set, or a self-hosted OXR server. "
+        + _FREE_API_TERMS
+        + " Files and URLs parsed before are served from the local cache without uploading again; "
+        "refresh=true parses again."
+    )
+
+
 @mcp.tool(
     title="Parse document",
+    description=PARSE_DESCRIPTION,
     annotations=ToolAnnotations(
         title="Parse document",
         read_only_hint=False,
@@ -256,10 +293,7 @@ async def parse_document(
     refresh: Annotated[bool, Field(description="Parse again even if a cached result exists; for a URL, download it again")] = False,
     ctx: Context | None = None,
 ) -> dict:
-    """Parse a PDF or page image and cache the result. Returns status "done" with a doc_id, page count, block counts by type, an outline of titles, and parsed_by and data_notice saying which service received the file. If the service is still working after about a minute, returns status "pending" instead: call parse_document again with the same source to keep waiting, without uploading again.
-
-    This uploads the file to the parsing service the user configured. By default that is SoMark's free OXR API: up to 10 MB and 20 pages per document, and SoMark deletes documents within 30 days except ones it selects to train OXR, which it may keep longer. Before parsing a document that looks confidential, tell the user and suggest self-hosting OXR or a SoMark API key instead. Already-parsed files, and URLs parsed before, are served from the local cache without downloading or uploading again; pass refresh=true if a URL's content may have changed.
-    """
+    """See PARSE_DESCRIPTION, which is what MCP clients see."""
     options = ParseOptions(keep_header_footer=keep_header_footer, table_format=table_format)
     route = _route(ctx)
     backend = route.settings.backend.kind

@@ -147,11 +147,13 @@ def test_hosted_server_end_to_end(start_server, oxr_url, tmp_path):
     base = start_server()
     files = oxr_url.removesuffix("/api/v1") + "/files"
     health = httpx.get(f"{base}/health").json()
-    assert health["hosted"] is True and health["version"] == "0.4.4"
+    assert health["hosted"] is True and health["version"] == "0.4.6"
 
     async def first(session):
-        tools = {t.name for t in (await session.list_tools()).tools}
-        assert tools == {"parse_document", "list_documents", "get_blocks", "get_tables", "get_markdown"}
+        listed = {t.name: t for t in (await session.list_tools()).tools}
+        assert set(listed) == {"parse_document", "list_documents", "get_blocks", "get_tables", "get_markdown"}
+        parse = listed["parse_document"].description
+        assert "public http(s) URL" in parse and "24 hours" in parse and "API key" not in parse
 
         local = tmp_path / "secret.pdf"
         local.write_bytes(b"%PDF-1.7 local")

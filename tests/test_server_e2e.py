@@ -176,10 +176,18 @@ def test_somark_backend_and_service_errors(make_env, tmp_path):
     anyio.run(_session_run, env(), body)
 
 
-def test_parse_tool_description_warns_before_upload(make_env):
+def test_tool_descriptions_state_data_terms_without_instructing_the_model(make_env):
+    # The parse tool says where files go and what SoMark keeps, but no tool
+    # description tells the model what to do (Anthropic's MCP directory guidelines).
     async def body(session):
-        tool = {t.name: t for t in (await session.list_tools()).tools}["parse_document"]
-        assert "30 days" in tool.description and "confidential" in tool.description
+        tools = {t.name: t for t in (await session.list_tools()).tools}
+        parse = tools["parse_document"].description
+        assert "30 days" in parse and "train OXR" in parse
+        for tool in tools.values():
+            text = tool.description.lower()
+            for phrase in ("tell the user", "you should", "you must", "call parse_document",
+                           "use get_", "suggest", "ask the user", "before parsing"):
+                assert phrase not in text, (tool.name, phrase)
 
     anyio.run(_session_run, make_env(), body)
 
